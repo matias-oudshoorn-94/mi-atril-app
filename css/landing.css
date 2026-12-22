@@ -1,0 +1,35 @@
+@font-face { font-family: 'Lobster'; src: url('../assets/fonts/lobster.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'Roboto Slab'; src: url('../assets/fonts/roboto-slab.woff2') format('woff2'); font-weight: 300 800; font-display: swap; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  min-height: 100dvh; display: flex; flex-direction: column;
+  background: radial-gradient(ellipse at 50% 0%, #33271c 0%, #1b150f 65%);
+  color: #efdcb0; font-family: 'Roboto Slab', Georgia, serif;
+  -webkit-font-smoothing: antialiased; text-align: center;
+}
+.landing {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: max(2rem, env(safe-area-inset-top)) 1.5rem 2rem;
+}
+.landing-logo { width: min(180px, 45vw); height: auto; border-radius: 22%; filter: drop-shadow(0 10px 25px rgb(0 0 0 / .5)); }
+.landing-name { margin: .6rem 0 .2rem; font-family: 'Lobster', 'Brush Script MT', cursive; font-weight: 400; font-size: clamp(3rem, 12vw, 4.5rem); color: #efdcb0; text-shadow: 0 3px 0 #a8261a; }
+.landing-tagline { margin: 0 0 2rem; font-size: 1.15rem; line-height: 1.5; color: #e3c88d; }
+.store-btn {
+  display: inline-flex; flex-direction: column; align-items: center; min-width: 230px;
+  padding: .7rem 1.8rem; border-radius: 16px; border: 2px solid #efdcb0;
+  background: #000; color: #fff; text-decoration: none; box-shadow: 0 10px 30px rgb(0 0 0 / .4);
+  transition: transform .15s ease;
+}
+.store-btn:not([aria-disabled]):hover { transform: translateY(-2px); }
+.store-btn[aria-disabled] { opacity: .75; cursor: default; }
+.store-small { font-size: .8rem; letter-spacing: .02em; }
+.store-big { font-size: 1.7rem; font-weight: 700; line-height: 1.1; }
+.landing-note { margin: .9rem 0 0; font-size: .9rem; color: #b9a47c; }
+.invite { margin-top: 2.2rem; max-width: 26rem; padding: 1.2rem 1.4rem; border-radius: 14px; background: rgb(239 220 176 / .07); border: 1px solid rgb(239 220 176 / .2); }
+.invite h2 { margin: 0 0 .4rem; font-size: 1.15rem; color: #5fb8ad; }
+.invite p { margin: .4rem 0; line-height: 1.45; }
+.invite-code { font-family: 'Courier New', monospace; font-size: 1.8rem; font-weight: 700; letter-spacing: .15em; color: #efdcb0; }
+.landing-footer { padding: 1rem 1rem max(1.2rem, env(safe-area-inset-bottom)); font-size: .85rem; color: #b9a47c; }
+.landing-footer a { color: #e3c88d; }

@@ -94,15 +94,9 @@ async function boot() {
   render();
   requestPersistence();
   startSync();
-  // En la app nativa los archivos ya están en el iPad: no hace falta service worker.
-  // En local (localhost) sin service worker: así cada recarga muestra el último cambio.
-  const isLocalDev = ['localhost', '127.0.0.1'].includes(location.hostname);
-  if (isLocalDev && 'serviceWorker' in navigator) {
-    navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
-  }
-  if ('serviceWorker' in navigator && !window.Capacitor?.isNativePlatform?.() && !isLocalDev) {
-    navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('SW no registrado', err));
-  }
+  // La app vive empaquetada en el iPad (no hace falta service worker); en la web
+  // solo está la página para descargarla. Si quedó uno de la versión web vieja, se saca.
+  navigator.serviceWorker?.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
 }
 
 // Safari ignora a veces "user-scalable=no": se cortan sus gestos de pellizco.

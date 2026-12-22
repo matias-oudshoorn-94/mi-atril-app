@@ -6,7 +6,7 @@ funciona también en iPhone y en la compu.
 
 ## Cómo está hecha
 
-- **PWA sin compilación**: HTML + CSS + JavaScript nativo (módulos ES). No hay `npm install`,
+- **Sin compilación**: HTML + CSS + JavaScript nativo (módulos ES). No hay `npm install`,
   ni bundler, ni build. Lo que está en el repo es exactamente lo que se publica.
 - **Datos locales primero**: todo se guarda en el dispositivo (IndexedDB) y funciona sin
   conexión. Desde la pantalla principal se descarga o importa un respaldo `.json`.
@@ -15,14 +15,17 @@ funciona también en iPhone y en la compu.
   audios de la banda se sincronizan con una API PHP + MySQL en el mismo hosting. Las marcas
   de los músicos se fusionan (no se pisan); en lo demás gana la última edición. El espacio
   "Personal" y las marcas personales nunca salen del dispositivo.
-- **Offline**: un service worker cachea la app; se puede tocar sin wifi.
+- **Offline**: la app va empaquetada en el iPad (Capacitor); se puede tocar sin wifi.
+- **La web** (appmiatril.com.ar) es solo una página para descargar la app, más la API.
+  La app es `app.html`: se empaqueta para iOS y el servidor no la publica.
 - **Seguridad**: Content-Security-Policy estricta (solo recursos propios), sin scripts de
   terceros, fuentes servidas localmente y el texto del usuario se inserta siempre como texto.
 
 ```
-index.html             entrada de la app
-manifest.webmanifest   nombre, íconos y modo pantalla completa al instalarla
-sw.js                  caché offline (subí CACHE si agregás archivos a PRECACHE)
+index.html             página web: descargar la app del App Store (css/landing.css, js/landing.js)
+app.html               entrada de la app (en el paquete de iOS pasa a ser index.html)
+manifest.webmanifest   nombre e íconos de la app
+sw.js                  da de baja el service worker de la versión web vieja
 css/app.css            estilos (paleta y tipografías del logo)
 js/app.js              arranque y rutas (#/, #/tema/…, #/proyectos, #/proyecto/:id[/tema/:id])
 js/chords.js           detección de acordes, secciones y transposición
@@ -52,7 +55,7 @@ dev/router.php         servidor local que imita el hosting
 Necesitás PHP 8.1+ (con `pdo_mysql`) y Docker. Un solo comando levanta todo —app, API y base—:
 
 ```sh
-dev/start.sh            # abrí http://localhost:8080  (Ctrl+C para cortar)
+dev/start.sh            # abrí http://localhost:8080/app.html  (Ctrl+C para cortar)
 dev/codigo.sh           # muestra el código para entrar (en local no se mandan mails)
 dev/stop.sh             # apaga la base (los datos quedan para la próxima)
 dev/stop.sh --reset     # apaga y BORRA los datos locales
@@ -61,11 +64,12 @@ dev/stop.sh --reset     # apaga y BORRA los datos locales
 - La configuración local se genera sola en `dev/.local/` (no va al repo).
 - En local no hay service worker: cada recarga muestra el último cambio.
 - Cuenta de revisión local: `revision@local.test` con el código `111111`.
-- `dev/start.sh --lan` lo abre a tu red (`http://IP-de-tu-compu:8080`). Ojo: por `http`
+- La página web se ve en http://localhost:8080.
+- `dev/start.sh --lan` lo abre a tu red (`http://IP-de-tu-compu:8080/app.html`). Ojo: por `http`
   el navegador del iPad bloquea micrófono y otras funciones; para probar en el iPad usá
   TestFlight.
 
-Sin bandas también alcanza con archivos estáticos: `python3 -m http.server 8000`.
+Sin bandas también alcanza con archivos estáticos: `python3 -m http.server 8000` y abrir `/app.html`.
 
 ## Publicar en Hostinger (appmiatril.com.ar)
 
@@ -94,9 +98,9 @@ Todo vive en el mismo dominio: la app estática y la API en `/api`. Se hace una 
 
 ### Instalar en el iPad
 
-Abrir la URL en **Safari → Compartir → Agregar a pantalla de inicio**. Se abre a pantalla
-completa, con el ícono del logo, y funciona offline. Instalada así, iPadOS no borra los
-datos guardados.
+Desde el App Store (o TestFlight mientras está en prueba). La web solo muestra la página
+para descargarla; cuando la app esté publicada, poné su link en `data-store-url` del botón
+en `index.html`.
 
 ## Hoja de ruta
 
