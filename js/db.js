@@ -2,7 +2,7 @@
 // sin servidor ni cuentas. El respaldo es un archivo JSON exportable.
 
 const DB_NAME = 'mi-atril';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 let dbPromise;
 
 function openDb() {
@@ -15,6 +15,8 @@ function openDb() {
       if (!db.objectStoreNames.contains('annotations')) {
         db.createObjectStore('annotations', { keyPath: 'id' }).createIndex('songId', 'songId');
       }
+      // v3: proyectos (listas de temas con músicos).
+      if (!db.objectStoreNames.contains('projects')) db.createObjectStore('projects', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -82,6 +84,7 @@ function sanitizeStroke(s) {
     color: COLOR_RE.test(s.color) ? s.color : 'ink',
     width: Number.isFinite(s.width) ? Math.min(3, Math.max(0.02, s.width)) : 0.11,
     line: { i: clampInt(s.line?.i, 0, 100_000, 0), text: str(s.line?.text, 1000) },
+    who: str(s.who, 64) || null, // músico del proyecto al que corresponde la marca
     pts,
   };
 }
@@ -118,13 +121,74 @@ export const annotations = {
   }),
 };
 
+// ── Proyectos ──
+export const MUSICIAN_COLORS = ['#e63946', '#2a9d8f', '#e9b949', '#3a86ff', '#9b5de5', '#f4845f', '#06d6a0', '#ef476f'];
+const HEX_RE = /^#[0-9a-f]{6}$/i;
+
+function sanitizeMusician(m, index) {
+  const name = str(m?.name, 60).trim();
+  if (!name) return null;
+  return {
+    id: str(m.id, 64) || crypto.randomUUID(),
+    name,
+    role: str(m.role, 60).trim(),
+    color: HEX_RE.test(m.color) ? m.color : MUSICIAN_COLORS[index % MUSICIAN_COLORS.length],
+  };
+}
+
+export function sanitizeProject(input = {}) {
+  const now = Date.now();
+  return {
+    id: isId(input.id) ? input.id : crypto.randomUUID(),
+    name: str(input.name, 120).trim() || 'Proyecto sin nombre',
+    musicians: (Array.isArray(input.musicians) ? input.musicians : []).slice(0, 30).map(sanitizeMusician).filter(Boolean),
+    songIds: [...new Set((Array.isArray(input.songIds) ? input.songIds : []).filter(isId))].slice(0, 500),
+    createdAt: Number.isFinite(input.createdAt) ? input.createdAt : now,
+    updatedAt: Number.isFinite(input.updatedAt) ? input.updatedAt : now,
+  };
+}
+
+export const projects = {
+  all: () => run('projects', 'readonly', (s) => s.getAll()),
+  get: (id) => run('projects', 'readonly', (s) => s.get(id)),
+  put: async (project) => {
+    const clean = sanitizeProject({ ...project, updatedAt: Date.now() });
+    await run('projects', 'readwrite', (s) => s.put(clean));
+    return clean;
+  },
+  delete: async (id) => {
+    await run('projects', 'readwrite', (s) => s.delete(id));
+    // Las anotaciones del proyecto viven en su capa: se borran con él.
+    const all = await annotations.all();
+    await run('annotations', 'readwrite', (s) => { for (const a of all) if (a.layer === id) s.delete(a.id); });
+  },
+};
+
 export async function exportBackup() {
   return {
     app: 'mi-atril',
-    format: 2,
+    format: 3,
     exportedAt: new Date().toISOString(),
     songs: await songs.all(),
     annotations: await annotations.all(),
+    projects: await projects.all(),
+  };
+}
+
+/** Paquete para compartir un proyecto con otro músico: el proyecto, sus temas y sus anotaciones. */
+export async function exportProject(projectId) {
+  const project = await projects.get(projectId);
+  if (!project) throw new Error('Ese proyecto no existe.');
+  const list = (await Promise.all(project.songIds.map((id) => songs.get(id)))).filter(Boolean);
+  const anns = (await annotations.all()).filter((a) => a.layer === projectId);
+  return {
+    app: 'mi-atril',
+    format: 3,
+    kind: 'project',
+    exportedAt: new Date().toISOString(),
+    songs: list,
+    annotations: anns,
+    projects: [project],
   };
 }
 
@@ -148,7 +212,15 @@ export async function importBackup(data) {
     if (existing && existing.updatedAt >= ann.updatedAt) continue;
     await run('annotations', 'readwrite', (s) => s.put(ann));
   }
-  return imported;
+  let importedProjects = 0;
+  for (const raw of Array.isArray(data.projects) ? data.projects : []) {
+    const project = sanitizeProject(raw);
+    const existing = await projects.get(project.id);
+    if (existing && existing.updatedAt >= project.updatedAt) continue;
+    await run('projects', 'readwrite', (s) => s.put(project));
+    importedProjects++;
+  }
+  return { songs: imported, projects: importedProjects };
 }
 
 /** Pide al navegador que no borre los datos por falta de espacio. */

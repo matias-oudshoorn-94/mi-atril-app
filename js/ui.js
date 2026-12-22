@@ -48,6 +48,13 @@ const ICONS = {
   undo: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
   redo: 'M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
   hand: 'M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.3l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15',
+  users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8a4 4 0 1 0 0 8ZM22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8',
+  play: 'M7 4v16l13-8Z',
+  up: 'M18 15l-6-6-6 6',
+  down: 'M6 9l6 6 6-6',
+  share: 'M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7',
+  prev: 'M19 20L9 12l10-8ZM5 19V5',
+  next: 'M5 4l10 8-10 8ZM19 5v14',
   doc: 'M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8ZM14 3v5h5M9 13h6M9 17h4',
 };
 
@@ -82,25 +89,67 @@ export function toast(message) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
 }
 
-/** Diálogo de confirmación nativo (<dialog>). Resuelve true/false. */
-export function confirmDialog(message, { ok = 'Aceptar', cancel = 'Cancelar', danger = false } = {}) {
+/**
+ * Diálogo modal nativo (<dialog>). Resuelve con el `value` de la acción elegida,
+ * o con `null` si se cierra con Escape / tocando "Cancelar".
+ * Enter en un campo de texto activa la acción marcada como `primary`.
+ */
+export function showDialog({ title, body = [], actions = [], className = '' }) {
   return new Promise((resolve) => {
-    const dialog = h('dialog', { class: 'dialog' },
-      h('p', { class: 'dialog-msg' }, message),
+    const primary = actions.find((a) => a.primary);
+    const dialog = h('dialog', { class: `dialog ${className}` },
+      title && h('h2', { class: 'dialog-title' }, title),
+      h('div', { class: 'dialog-body' }, body),
       h('div', { class: 'dialog-actions' },
-        h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => close(false) }, cancel),
-        h('button', { type: 'button', class: `btn ${danger ? 'btn-red' : 'btn-teal'}`, onclick: () => close(true) }, ok),
-      ),
-    );
-    function close(result) {
+        actions.map((a) => h('button', {
+          type: 'button', class: `btn ${a.class || 'btn-ghost'}${a.align === 'start' ? ' dialog-action-start' : ''}`,
+          onclick: () => choose(a),
+        }, a.label))));
+    let done = false;
+    function choose(action) {
+      if (action?.validate && !action.validate()) return;
+      close(action ? action.value : null);
+    }
+    function close(value) {
+      if (done) return;
+      done = true;
       dialog.close();
       dialog.remove();
-      resolve(result);
+      resolve(value);
     }
-    dialog.addEventListener('cancel', (e) => { e.preventDefault(); close(false); });
+    dialog.addEventListener('cancel', (e) => { e.preventDefault(); close(null); });
+    dialog.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && primary && e.target instanceof HTMLInputElement && e.target.type !== 'checkbox') {
+        e.preventDefault();
+        choose(primary);
+      }
+    });
     document.body.append(dialog);
     dialog.showModal();
+    dialog.querySelector('[autofocus]')?.focus();
   });
+}
+
+/** Diálogo de confirmación. Resuelve true/false. */
+export async function confirmDialog(message, { ok = 'Aceptar', cancel = 'Cancelar', danger = false } = {}) {
+  const result = await showDialog({
+    body: [h('p', { class: 'dialog-msg' }, message)],
+    actions: [
+      { label: cancel, value: false },
+      { label: ok, value: true, class: danger ? 'btn-red' : 'btn-teal', primary: true },
+    ],
+  });
+  return result === true;
+}
+
+/** Iniciales para el "avatar" de un músico. */
+export const initials = (name) => String(name).trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? '').join('') || '?';
+
+/** Circulito con las iniciales del músico en su color. */
+export function avatar(musician, size = 'md') {
+  const el = h('span', { class: `avatar avatar-${size}`, title: musician.name, 'aria-hidden': 'true' }, initials(musician.name));
+  el.style.backgroundColor = musician.color;
+  return el;
 }
 
 export const normalizeSearch = (s) => String(s ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
@@ -108,4 +157,12 @@ export const normalizeSearch = (s) => String(s ?? '').normalize('NFD').replace(/
 export function debounce(fn, ms) {
   let t;
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
+}
+
+/** Texto para el resultado de importar un respaldo o un proyecto compartido. */
+export function importSummary({ songs = 0, projects = 0 } = {}) {
+  const parts = [];
+  if (songs) parts.push(`${songs} tema${songs === 1 ? '' : 's'}`);
+  if (projects) parts.push(`${projects} proyecto${projects === 1 ? '' : 's'}`);
+  return parts.length ? `Se importaron ${parts.join(' y ')}.` : 'No había nada nuevo para importar.';
 }

@@ -5,6 +5,8 @@ import { requestPersistence } from './db.js';
 import library from './views/library.js';
 import editor from './views/editor.js';
 import reader from './views/reader.js';
+import projectList from './views/projects.js';
+import projectView from './views/project.js';
 
 const UUID = '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})';
 const routes = [
@@ -12,6 +14,9 @@ const routes = [
   { re: /^\/tema\/nuevo$/, view: editor },
   { re: new RegExp(`^/tema/${UUID}/editar$`), view: editor, params: (m) => ({ id: m[1] }) },
   { re: new RegExp(`^/tema/${UUID}$`), view: reader, params: (m) => ({ id: m[1] }) },
+  { re: /^\/proyectos$/, view: projectList },
+  { re: new RegExp(`^/proyecto/${UUID}$`), view: projectView, params: (m) => ({ projectId: m[1] }) },
+  { re: new RegExp(`^/proyecto/${UUID}/tema/${UUID}$`), view: reader, params: (m) => ({ projectId: m[1], id: m[2] }) },
 ];
 
 const root = document.getElementById('app');

@@ -1,8 +1,9 @@
-import { h, icon, iconButton, toast, normalizeSearch } from '../ui.js';
-import { songs, exportBackup, importBackup } from '../db.js';
+import { h, icon, normalizeSearch } from '../ui.js';
+import { songs } from '../db.js';
 import { chordsUsed } from '../chords.js';
+import { homeHeader } from './home.js';
 
-const byTitle = (a, b) => a.title.localeCompare(b.title, 'es', { sensitivity: 'base' });
+export const byTitle = (a, b) => a.title.localeCompare(b.title, 'es', { sensitivity: 'base' });
 
 export default async function library(root) {
   let all = (await songs.all()).sort(byTitle);
@@ -10,35 +11,6 @@ export default async function library(root) {
 
   const list = h('div', { class: 'song-grid' });
   const count = h('span', { class: 'count' });
-
-  const fileInput = h('input', {
-    type: 'file', accept: 'application/json,.json', hidden: true,
-    onchange: async () => {
-      const file = fileInput.files[0];
-      fileInput.value = '';
-      if (!file) return;
-      try {
-        const n = await importBackup(JSON.parse(await file.text()));
-        all = (await songs.all()).sort(byTitle);
-        renderList();
-        toast(n ? `Se importaron ${n} tema${n === 1 ? '' : 's'}.` : 'No había temas nuevos para importar.');
-      } catch (err) {
-        toast(err instanceof SyntaxError ? 'El archivo no es un JSON válido.' : err.message);
-      }
-    },
-  });
-
-  async function downloadBackup() {
-    const data = await exportBackup();
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = h('a', { href: url, download: `mi-atril-respaldo-${new Date().toISOString().slice(0, 10)}.json` });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-    toast('Respaldo descargado.');
-  }
 
   function card(song) {
     const chords = chordsUsed(song.content, 5);
@@ -67,16 +39,12 @@ export default async function library(root) {
   }
 
   root.append(
-    h('header', { class: 'topbar topbar-home' },
-      h('div', { class: 'brand' },
-        h('img', { src: 'assets/logo-360.webp', alt: '', class: 'brand-logo', width: 56, height: 56 }),
-        h('div', {},
-          h('h1', { class: 'brand-name' }, 'Mi Atril'),
-          count)),
-      h('div', { class: 'topbar-actions' },
-        iconButton('upload', 'Importar respaldo', () => fileInput.click()),
-        iconButton('download', 'Descargar respaldo', downloadBackup),
-        h('a', { class: 'btn btn-red', href: '#/tema/nuevo' }, icon('plus'), h('span', { class: 'hide-sm' }, 'Nuevo tema')))),
+    homeHeader({
+      active: 'songs',
+      subtitle: count,
+      action: h('a', { class: 'btn btn-red', href: '#/tema/nuevo' }, icon('plus'), h('span', { class: 'hide-sm' }, 'Nuevo tema')),
+      onImported: async () => { all = (await songs.all()).sort(byTitle); renderList(); },
+    }),
     h('div', { class: 'container' },
       h('label', { class: 'search' },
         icon('search'),
@@ -86,7 +54,6 @@ export default async function library(root) {
           oninput: (e) => { query = e.target.value; renderList(); },
         })),
       list),
-    fileInput,
   );
   renderList();
 }

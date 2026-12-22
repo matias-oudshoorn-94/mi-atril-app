@@ -19,13 +19,14 @@ index.html             entrada de la app
 manifest.webmanifest   nombre, íconos y modo pantalla completa al instalarla
 sw.js                  caché offline (subí CACHE si agregás archivos a PRECACHE)
 css/app.css            estilos (paleta y tipografías del logo)
-js/app.js              arranque y rutas (#/, #/tema/nuevo, #/tema/:id, #/tema/:id/editar)
+js/app.js              arranque y rutas (#/, #/tema/…, #/proyectos, #/proyecto/:id[/tema/:id])
 js/chords.js           detección de acordes, secciones y transposición
 js/sheet.js            dibuja la hoja (letra + acordes) y ajusta el tamaño
 js/ink.js              anotaciones con Apple Pencil (lapicera, resaltador, borrador)
-js/db.js               almacenamiento local y respaldos
+js/db.js               almacenamiento local (temas, anotaciones, proyectos) y respaldos
+js/files.js            compartir (AirDrop, WhatsApp…) e importar archivos
 js/ui.js               helpers de interfaz
-js/views/              pantallas: biblioteca, editor y lectura
+js/views/              pantallas: temas, proyectos, proyecto, editor y lectura
 assets/                logo, íconos y fuentes (Lobster, Roboto Slab, Courier Prime)
 ```
 
@@ -56,5 +57,8 @@ datos guardados.
 - [x] **Etapa 2**: anotaciones con Apple Pencil: lapicera sensible a la presión, resaltador,
       borrador, deshacer/rehacer. Las marcas quedan ancladas a la línea de la letra, así que
       acompañan al texto al cambiar tamaño, columnas, orientación o tono.
-- [ ] **Etapa 3**: proyectos / listas de temas con músicos, cada uno con su color.
+- [x] **Etapa 3**: proyectos con músicos (cada uno con su color) y lista de temas ordenable.
+      En el atril: anterior/siguiente, marcar como un músico, filtro "Ver: todos / solo X",
+      pedaleras Bluetooth (flechas y Av/Re Pág). Compartir un proyecto por AirDrop/WhatsApp
+      y que el otro músico lo importe con sus anotaciones.
 - [ ] **Etapa 4**: asignar partes y coros a cada músico; vista filtrada por músico.

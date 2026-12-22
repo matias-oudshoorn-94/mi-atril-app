@@ -1,5 +1,5 @@
-import { h, icon, iconButton, toast, confirmDialog, debounce } from '../ui.js';
-import { songs, annotations } from '../db.js';
+import { h, icon, iconButton, toast, confirmDialog, debounce, avatar } from '../ui.js';
+import { songs, annotations, projects } from '../db.js';
 import { transposeChord, isChord, longestLine, normalizeText } from '../chords.js';
 import { renderSheet, fitFontSize, monoCharRatio } from '../sheet.js';
 import { createInkLayer, PEN_COLORS, HL_COLORS, PEN_SIZES } from '../ink.js';
@@ -7,7 +7,6 @@ import { createInkLayer, PEN_COLORS, HL_COLORS, PEN_SIZES } from '../ink.js';
 const THEME_KEY = 'mi-atril:theme';
 const INK_PREFS_KEY = 'mi-atril:ink';
 const TOOLBAR_HIDE_MS = 3500;
-const LAYER = 'personal';
 
 const COLOR_NAMES = {
   ink: 'Tinta', '#c0392b': 'Rojo', '#0f766e': 'Verde petróleo', '#1d4ed8': 'Azul', '#7e22ce': 'Violeta', '#c2410c': 'Naranja',
@@ -15,6 +14,12 @@ const COLOR_NAMES = {
 };
 
 const withColor = (c, el) => { if (c !== 'ink') el.style.backgroundColor = c; return el; };
+
+function navButton(iconName, label, href) {
+  return href
+    ? h('a', { class: 'icon-btn', href, 'aria-label': label, title: label }, icon(iconName))
+    : h('button', { type: 'button', class: 'icon-btn', 'aria-label': label, title: label, disabled: true }, icon(iconName));
+}
 
 function loadInkPrefs() {
   let saved = {};
@@ -29,9 +34,28 @@ function loadInkPrefs() {
   };
 }
 
-export default async function reader(root, { id }) {
+export default async function reader(root, { id, projectId }) {
   const song = await songs.get(id);
   if (!song) { toast('Ese tema no existe.'); location.replace('#/'); return; }
+
+  // ── Contexto de proyecto: lista de temas, músicos y su capa de anotaciones ──
+  const project = projectId ? await projects.get(projectId) : null;
+  if (projectId && (!project || !project.songIds.includes(id))) { toast('Ese tema no está en el proyecto.'); location.replace(projectId ? `#/proyecto/${projectId}` : '#/'); return; }
+  const LAYER = project ? project.id : 'personal';
+  const musicians = project?.musicians ?? [];
+  const musicianById = new Map(musicians.map((m) => [m.id, m]));
+  const setIds = project ? (await Promise.all(project.songIds.map((sid) => songs.get(sid)))).filter(Boolean).map((s) => s.id) : [];
+  const position = setIds.indexOf(song.id);
+  const songHref = (sid) => `#/proyecto/${project.id}/tema/${sid}`;
+  const prevHref = position > 0 ? songHref(setIds[position - 1]) : null;
+  const nextHref = position >= 0 && position < setIds.length - 1 ? songHref(setIds[position + 1]) : null;
+
+  // "Ver: Todos / Solo Juan" y "Marcando como: Juan", recordados por proyecto en este dispositivo.
+  const filterKey = project && `mi-atril:filter:${project.id}`;
+  const whoKey = project && `mi-atril:who:${project.id}`;
+  let filter = project && musicianById.has(localStorage.getItem(filterKey)) ? localStorage.getItem(filterKey) : 'all';
+  let who = project && musicianById.has(localStorage.getItem(whoKey)) ? localStorage.getItem(whoKey) : null;
+
   const saved = await annotations.get(song.id, LAYER);
 
   const view = { fontSize: null, columns: 1, transpose: 0, ...song.view };
@@ -59,17 +83,40 @@ export default async function reader(root, { id }) {
     getEm: () => currentSize,
     getLines: () => lines,
     onChange: (strokes) => { inkDirty = true; saveInk(strokes); updateHistoryButtons(); },
+    styleFor: (stroke) => {
+      const m = stroke.who && musicianById.get(stroke.who);
+      // Las marcas generales (sin músico) se ven siempre; las de otro músico se ocultan al filtrar.
+      const visible = filter === 'all' || !m || m.id === filter;
+      return { visible, color: m ? m.color : stroke.color };
+    },
   });
+  ink.setWho(who);
 
   // ── Barra superior (se oculta sola para no tapar la letra) ──
   const columnsBtn = iconButton('columns', 'Columnas', () => { view.columns = view.columns === 1 ? 2 : 1; persist(); layout(); });
   const themeBtn = iconButton('moon', 'Tema claro u oscuro', () => { theme = theme === 'paper' ? 'stage' : 'paper'; localStorage.setItem(THEME_KEY, theme); applyTheme(); });
   const canFullscreen = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
 
+  const filterSelect = project && musicians.length > 0 && h('select', {
+    class: 'filter-select', 'aria-label': 'Ver marcas de',
+    onchange: () => {
+      filter = filterSelect.value;
+      localStorage.setItem(filterKey, filter);
+      ink.render();
+    },
+  },
+  h('option', { value: 'all' }, 'Ver: todos'),
+  musicians.map((m) => h('option', { value: m.id }, `Ver: ${m.name}`)));
+  if (filterSelect) filterSelect.value = filter;
+
   const toolbar = h('header', { class: 'reader-toolbar' },
-    h('a', { class: 'icon-btn', href: '#/', 'aria-label': 'Volver a mis temas', title: 'Volver' }, icon('back')),
-    h('span', { class: 'reader-toolbar-title' }, song.title),
+    h('a', { class: 'icon-btn', href: project ? `#/proyecto/${project.id}` : '#/', 'aria-label': project ? 'Volver al proyecto' : 'Volver a mis temas', title: 'Volver' }, icon('back')),
+    h('span', { class: 'reader-toolbar-title' }, project ? `${position + 1}/${setIds.length} · ${song.title}` : song.title),
     h('div', { class: 'reader-controls' },
+      project && h('div', { class: 'control-group', 'aria-label': 'Lista de temas' },
+        navButton('prev', 'Tema anterior', prevHref),
+        navButton('next', 'Tema siguiente', nextHref)),
+      filterSelect,
       h('div', { class: 'control-group', 'aria-label': 'Tamaño de letra' },
         h('button', { type: 'button', class: 'icon-btn text-btn', 'aria-label': 'Achicar letra', onclick: () => resize(-2) }, 'A−'),
         h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Ajustar al ancho', title: 'Ajustar al ancho', onclick: () => { view.fontSize = null; persist(); layout(); } }, icon('fit')),
@@ -83,8 +130,8 @@ export default async function reader(root, { id }) {
         columnsBtn,
         themeBtn,
         canFullscreen && iconButton('expand', 'Pantalla completa', toggleFullscreen),
-        h('a', { class: 'icon-btn', href: `#/tema/${song.id}/editar`, 'aria-label': 'Editar letra', title: 'Editar letra' }, icon('doc'))),
-      h('button', { type: 'button', class: 'btn btn-red btn-sm annotate-btn', onclick: () => setAnnotating(true) }, icon('draw', 18), h('span', { class: 'hide-sm' }, 'Anotar'))),
+        h('a', { class: 'icon-btn', href: `#/tema/${song.id}/editar`, 'aria-label': 'Editar letra', title: 'Editar letra' }, icon('doc')))),
+    h('button', { type: 'button', class: 'btn btn-red btn-sm annotate-btn', onclick: () => setAnnotating(true) }, icon('draw', 18), h('span', { class: 'hide-sm' }, 'Anotar')),
   );
 
   // ── Paleta de anotación ──
@@ -94,6 +141,8 @@ export default async function reader(root, { id }) {
     onclick: () => selectTool(tool),
   }, icon(iconName)));
   const swatches = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Color' });
+  // En proyectos: quién marca. Con un músico elegido, el color es el suyo.
+  const whoPicker = project && musicians.length > 0 && h('div', { class: 'who-picker', role: 'radiogroup', 'aria-label': 'Marcando como' });
   const sizes = h('div', { class: 'sizes', role: 'radiogroup', 'aria-label': 'Grosor' },
     Object.keys(PEN_SIZES).map((s) => h('button', {
       type: 'button', class: 'size-btn', role: 'radio', dataset: { size: s }, 'aria-label': `Trazo ${s}`, title: `Trazo ${s}`,
@@ -118,6 +167,7 @@ export default async function reader(root, { id }) {
       toolBtn('pen', 'draw', 'Lapicera'),
       toolBtn('hl', 'highlighter', 'Resaltador'),
       toolBtn('eraser', 'eraser', 'Borrador')),
+    whoPicker && h('div', { class: 'palette-group palette-style' }, whoPicker),
     h('div', { class: 'palette-group palette-style' }, swatches, sizes),
     h('div', { class: 'palette-group' }, undoBtn, redoBtn, fingerBtn, clearBtn),
     h('button', { type: 'button', class: 'btn btn-teal btn-sm', onclick: () => setAnnotating(false) }, icon('check', 18), 'Listo'));
@@ -134,8 +184,22 @@ export default async function reader(root, { id }) {
     const isHl = inkPrefs.tool === 'hl';
     const colors = isHl ? HL_COLORS : PEN_COLORS;
     const selected = isHl ? inkPrefs.hlColor : inkPrefs.penColor;
-    swatches.hidden = inkPrefs.tool === 'eraser';
+    swatches.hidden = inkPrefs.tool === 'eraser' || !!who;
     sizes.hidden = inkPrefs.tool !== 'pen';
+    if (whoPicker) {
+      const option = (m) => h('button', {
+        type: 'button', role: 'radio', class: 'who-btn', 'aria-checked': String((m?.id ?? null) === who),
+        'aria-label': m ? `Marcar como ${m.name}` : 'Marca general', title: m ? m.name : 'General',
+        onclick: () => {
+          who = m?.id ?? null;
+          ink.setWho(who);
+          if (who) localStorage.setItem(whoKey, who); else localStorage.removeItem(whoKey);
+          renderPaletteState();
+        },
+      }, m ? avatar(m, 'sm') : h('span', { class: 'avatar avatar-sm avatar-general' }, 'Gral'));
+      whoPicker.replaceChildren(option(null), ...musicians.map(option));
+      whoPicker.parentElement.hidden = inkPrefs.tool === 'eraser';
+    }
     swatches.replaceChildren(...colors.map((c) => withColor(c, h('button', {
       type: 'button', role: 'radio', class: `swatch${c === 'ink' ? ' swatch-ink' : ''}${isHl ? ' swatch-hl' : ''}`,
       'aria-checked': String(c === selected), 'aria-label': COLOR_NAMES[c] || c, title: COLOR_NAMES[c] || c,
@@ -265,6 +329,31 @@ export default async function reader(root, { id }) {
   document.addEventListener('visibilitychange', onVisibility);
   keepAwake();
 
+  // ── Teclado y pedaleras Bluetooth (envían flechas o Re Pág / Av Pág) ──
+  function onKey(e) {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, dialog')) return;
+    const page = () => Math.round(window.innerHeight * 0.8);
+    const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
+    switch (e.key) {
+      case 'PageDown': case ' ': case 'ArrowDown':
+        e.preventDefault();
+        // Al final de la hoja, la pedalera pasa al tema siguiente del proyecto.
+        if (atBottom && nextHref && e.key !== 'ArrowDown') location.hash = nextHref;
+        else window.scrollBy({ top: e.key === 'ArrowDown' ? 80 : page(), behavior: 'smooth' });
+        break;
+      case 'PageUp': case 'ArrowUp':
+        e.preventDefault();
+        window.scrollBy({ top: e.key === 'ArrowUp' ? -80 : -page(), behavior: 'smooth' });
+        break;
+      case 'ArrowRight': if (nextHref) { e.preventDefault(); location.hash = nextHref; } break;
+      case 'ArrowLeft': if (prevHref) { e.preventDefault(); location.hash = prevHref; } break;
+      case 'Escape': if (annotating) setAnnotating(false); break;
+      default:
+    }
+  }
+  document.addEventListener('keydown', onKey);
+
   const resizeObserver = new ResizeObserver(() => layout());
 
   applyTheme();
@@ -279,6 +368,7 @@ export default async function reader(root, { id }) {
       clearTimeout(hideTimer);
       resizeObserver.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('keydown', onKey);
       wakeLock?.release().catch(() => {});
       document.body.classList.remove('is-reading');
       if (saveTimer) { clearTimeout(saveTimer); songs.put({ ...song, view: { ...view } }).catch(() => {}); }

@@ -84,8 +84,9 @@ function distToSegment(px, py, [ax, ay], [bx, by]) {
  * @param opts.getEm      () => tamaño de letra actual en px
  * @param opts.getLines   () => líneas del texto normalizado (para re-anclar por texto)
  * @param opts.onChange   (strokes) => void, se llama tras cada cambio para guardar
+ * @param opts.styleFor   (stroke) => { visible, color }: filtra por músico y aplica su color
  */
-export function createInkLayer(surface, { getEm, getLines, onChange }) {
+export function createInkLayer(surface, { getEm, getLines, onChange, styleFor = (s) => ({ visible: true, color: s.color }) }) {
   const layer = document.createElement('div');
   layer.className = 'ink-layer';
   // El resaltador va DEBAJO del texto (como en papel); la lapicera, encima.
@@ -109,6 +110,7 @@ export function createInkLayer(surface, { getEm, getLines, onChange }) {
   let penColor = PEN_COLORS[0];
   let hlColor = HL_COLORS[0];
   let penSize = 'medio';
+  let who = null; // músico que está marcando (en proyectos)
 
   let boxes = new Map();   // índice de línea → caja en px (relativa a la superficie)
   let rendered = new Map(); // id de trazo → puntos en px (para el borrador)
@@ -155,13 +157,13 @@ export function createInkLayer(surface, { getEm, getLines, onChange }) {
     return stroke.pts.map(([x, y, p]) => [box.x + x * em, box.y + y * em, p]);
   }
 
-  function strokeNode(stroke, pts, em) {
+  function strokeNode(stroke, pts, em, color = stroke.color) {
     const width = stroke.width * em;
     if (stroke.tool === 'hl') {
-      return svgEl('path', { class: 'ink-hl', d: polyline(pts), stroke: stroke.color, 'stroke-width': f(width) });
+      return svgEl('path', { class: 'ink-hl', d: polyline(pts), stroke: color === 'ink' ? HL_COLORS[0] : color, 'stroke-width': f(width) });
     }
-    const attrs = { class: stroke.color === 'ink' ? 'ink-pen ink-auto' : 'ink-pen', d: penOutline(pts, width) };
-    if (stroke.color !== 'ink') attrs.fill = stroke.color;
+    const attrs = { class: color === 'ink' ? 'ink-pen ink-auto' : 'ink-pen', d: penOutline(pts, width) };
+    if (color !== 'ink') attrs.fill = color;
     return svgEl('path', attrs);
   }
 
@@ -172,11 +174,13 @@ export function createInkLayer(surface, { getEm, getLines, onChange }) {
     const hl = [];
     const pens = [];
     for (const stroke of strokes) {
+      const style = styleFor(stroke);
+      if (!style.visible) continue; // filtrado: tampoco se puede borrar sin verlo
       const box = anchorBox(stroke);
       if (!box) continue;
       const pts = toPx(stroke, box, em);
       rendered.set(stroke.id, { pts, radius: (stroke.width * em) / 2 });
-      (stroke.tool === 'hl' ? hl : pens).push(strokeNode(stroke, pts, em));
+      (stroke.tool === 'hl' ? hl : pens).push(strokeNode(stroke, pts, em, style.color));
     }
     committedHl.replaceChildren(...hl);
     committed.replaceChildren(...pens);
@@ -236,7 +240,7 @@ export function createInkLayer(surface, { getEm, getLines, onChange }) {
     frame = 0;
     if (!drawing) return;
     const { stroke, pts, em } = drawing;
-    live.replaceChildren(strokeNode(stroke, pts, em));
+    live.replaceChildren(strokeNode(stroke, pts, em, styleFor(stroke).color));
   }
 
   layer.addEventListener('pointerdown', (e) => {
@@ -266,6 +270,7 @@ export function createInkLayer(surface, { getEm, getLines, onChange }) {
         color: isHl ? hlColor : penColor,
         width: isHl ? HL_WIDTH : PEN_SIZES[penSize],
         line: { i: box.i, text: getLines()[box.i] ?? '' },
+        who,
         pts: [],
       },
     };
@@ -340,6 +345,7 @@ export function createInkLayer(surface, { getEm, getLines, onChange }) {
     setPenColor(c) { penColor = c; },
     setHlColor(c) { hlColor = c; },
     setPenSize(s) { if (PEN_SIZES[s]) penSize = s; },
+    setWho(id) { who = id || null; },
     undo() { const op = undoStack.pop(); if (!op) return; apply(op, 'undo'); redoStack.push(op); render(); onChange(strokes); },
     redo() { const op = redoStack.pop(); if (!op) return; apply(op, 'do'); undoStack.push(op); render(); onChange(strokes); },
     clear() { if (strokes.length) commit({ add: [], remove: strokes.slice() }); },

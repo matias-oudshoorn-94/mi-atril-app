@@ -2,7 +2,7 @@
 // Estrategia "stale-while-revalidate": responde al instante desde caché y
 // actualiza en segundo plano. Después de un deploy, la versión nueva se ve
 // en la siguiente apertura. Subí CACHE si cambia la lista de PRECACHE.
-const CACHE = 'mi-atril-v2';
+const CACHE = 'mi-atril-v3';
 
 const PRECACHE = [
   './',
@@ -15,9 +15,13 @@ const PRECACHE = [
   'js/chords.js',
   'js/sheet.js',
   'js/ink.js',
+  'js/files.js',
   'js/views/library.js',
   'js/views/editor.js',
   'js/views/reader.js',
+  'js/views/home.js',
+  'js/views/projects.js',
+  'js/views/project.js',
   'assets/logo-360.webp',
   'assets/icons/favicon-64.png',
   'assets/icons/apple-touch-icon.png',
