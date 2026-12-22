@@ -22,6 +22,7 @@ css/app.css            estilos (paleta y tipografías del logo)
 js/app.js              arranque y rutas (#/, #/tema/nuevo, #/tema/:id, #/tema/:id/editar)
 js/chords.js           detección de acordes, secciones y transposición
 js/sheet.js            dibuja la hoja (letra + acordes) y ajusta el tamaño
+js/ink.js              anotaciones con Apple Pencil (lapicera, resaltador, borrador)
 js/db.js               almacenamiento local y respaldos
 js/ui.js               helpers de interfaz
 js/views/              pantallas: biblioteca, editor y lectura
@@ -52,6 +53,8 @@ datos guardados.
 
 - [x] **Etapa 1**: biblioteca de temas, editor con vista previa, lectura a pantalla completa
       (tamaño automático, 2 columnas, transposición, tema claro/oscuro, pantalla siempre encendida).
-- [ ] **Etapa 2**: anotaciones con Apple Pencil sobre la hoja (resaltar, escribir notas).
+- [x] **Etapa 2**: anotaciones con Apple Pencil: lapicera sensible a la presión, resaltador,
+      borrador, deshacer/rehacer. Las marcas quedan ancladas a la línea de la letra, así que
+      acompañan al texto al cambiar tamaño, columnas, orientación o tono.
 - [ ] **Etapa 3**: proyectos / listas de temas con músicos, cada uno con su color.
 - [ ] **Etapa 4**: asignar partes y coros a cada músico; vista filtrada por músico.

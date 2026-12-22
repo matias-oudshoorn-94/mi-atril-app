@@ -133,18 +133,19 @@ export function parseSong(content, { transpose = 0 } = {}) {
   const flushPair = () => { if (pendingChords) { stanza.push([pendingChords]); pendingChords = null; } };
   const flushStanza = () => { flushPair(); if (stanza.length) stanzas.push(stanza); stanza = []; };
 
-  for (const raw of normalizeText(content).split('\n')) {
+  // `i` es el número de línea en el texto normalizado: las anotaciones se anclan a él.
+  normalizeText(content).split('\n').forEach((raw, i) => {
     const type = classifyLine(raw);
-    if (type === 'blank') { flushStanza(); continue; }
+    if (type === 'blank') { flushStanza(); return; }
     if (type === 'chords') {
       flushPair();
-      pendingChords = { type, text: transposeLine(raw, transpose) };
-      continue;
+      pendingChords = { type, i, text: transposeLine(raw, transpose) };
+      return;
     }
-    const line = { type, text: raw };
+    const line = { type, i, text: raw };
     if (pendingChords && type === 'lyric') { stanza.push([pendingChords, line]); pendingChords = null; }
     else { flushPair(); stanza.push([line]); }
-  }
+  });
   flushStanza();
   return stanzas;
 }

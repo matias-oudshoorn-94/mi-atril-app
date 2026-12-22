@@ -2,7 +2,7 @@
 // sin servidor ni cuentas. El respaldo es un archivo JSON exportable.
 
 const DB_NAME = 'mi-atril';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 let dbPromise;
 
 function openDb() {
@@ -11,6 +11,10 @@ function openDb() {
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains('songs')) db.createObjectStore('songs', { keyPath: 'id' });
+      // v2: anotaciones (Apple Pencil), una entrada por tema + capa ("personal", o un proyecto).
+      if (!db.objectStoreNames.contains('annotations')) {
+        db.createObjectStore('annotations', { keyPath: 'id' }).createIndex('songId', 'songId');
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -62,8 +66,66 @@ export const songs = {
   delete: (id) => run('songs', 'readwrite', (s) => s.delete(id)),
 };
 
+const COLOR_RE = /^(?:ink|#[0-9a-f]{6})$/i;
+const LAYER_RE = /^[\w-]{1,64}$/;
+const round = (n) => Math.round(n * 1000) / 1000;
+
+function sanitizeStroke(s) {
+  if (!s || (s.tool !== 'pen' && s.tool !== 'hl') || !Array.isArray(s.pts)) return null;
+  const pts = s.pts.slice(0, 5000)
+    .filter((p) => Array.isArray(p) && p.length >= 2 && p.slice(0, 3).every(Number.isFinite))
+    .map(([x, y, p = 0.5]) => [round(x), round(y), round(Math.min(1, Math.max(0, p)))]);
+  if (!pts.length) return null;
+  return {
+    id: str(s.id, 64) || crypto.randomUUID(),
+    tool: s.tool,
+    color: COLOR_RE.test(s.color) ? s.color : 'ink',
+    width: Number.isFinite(s.width) ? Math.min(3, Math.max(0.02, s.width)) : 0.11,
+    line: { i: clampInt(s.line?.i, 0, 100_000, 0), text: str(s.line?.text, 1000) },
+    pts,
+  };
+}
+
+/** Valida un juego de anotaciones de un tema en una capa. */
+export function sanitizeAnnotations(input = {}) {
+  const songId = isId(input.songId) ? input.songId : null;
+  const layer = LAYER_RE.test(input.layer) ? input.layer : 'personal';
+  if (!songId) return null;
+  return {
+    id: `${songId}:${layer}`,
+    songId,
+    layer,
+    strokes: (Array.isArray(input.strokes) ? input.strokes : []).slice(0, 2000).map(sanitizeStroke).filter(Boolean),
+    updatedAt: Number.isFinite(input.updatedAt) ? input.updatedAt : Date.now(),
+  };
+}
+
+export const annotations = {
+  get: async (songId, layer = 'personal') =>
+    (await run('annotations', 'readonly', (s) => s.get(`${songId}:${layer}`))) || { songId, layer, strokes: [] },
+  put: async (data) => {
+    const clean = sanitizeAnnotations({ ...data, updatedAt: Date.now() });
+    if (clean) await run('annotations', 'readwrite', (s) => s.put(clean));
+    return clean;
+  },
+  all: () => run('annotations', 'readonly', (s) => s.getAll()),
+  deleteForSong: (songId) => run('annotations', 'readwrite', (s) => {
+    const req = s.index('songId').openKeyCursor(IDBKeyRange.only(songId));
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (cursor) { s.delete(cursor.primaryKey); cursor.continue(); }
+    };
+  }),
+};
+
 export async function exportBackup() {
-  return { app: 'mi-atril', format: 1, exportedAt: new Date().toISOString(), songs: await songs.all() };
+  return {
+    app: 'mi-atril',
+    format: 2,
+    exportedAt: new Date().toISOString(),
+    songs: await songs.all(),
+    annotations: await annotations.all(),
+  };
 }
 
 /** Importa un respaldo. Los temas con el mismo id se actualizan si el respaldo es más nuevo. */
@@ -78,6 +140,13 @@ export async function importBackup(data) {
     if (existing && existing.updatedAt >= song.updatedAt) continue;
     await run('songs', 'readwrite', (s) => s.put(song));
     imported++;
+  }
+  for (const raw of Array.isArray(data.annotations) ? data.annotations : []) {
+    const ann = sanitizeAnnotations(raw);
+    if (!ann) continue;
+    const existing = await run('annotations', 'readonly', (s) => s.get(ann.id));
+    if (existing && existing.updatedAt >= ann.updatedAt) continue;
+    await run('annotations', 'readwrite', (s) => s.put(ann));
   }
   return imported;
 }

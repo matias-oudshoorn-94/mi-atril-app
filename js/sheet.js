@@ -4,8 +4,9 @@ import { h } from './ui.js';
 import { parseSong, tokenizeChordLine, longestLine } from './chords.js';
 
 function renderLine(line) {
-  if (line.type !== 'chords') return h('div', { class: `ln ln-${line.type}` }, line.text);
-  return h('div', { class: 'ln ln-chords' },
+  const dataset = { i: String(line.i) };
+  if (line.type !== 'chords') return h('div', { class: `ln ln-${line.type}`, dataset }, line.text);
+  return h('div', { class: 'ln ln-chords', dataset },
     tokenizeChordLine(line.text).map((t) =>
       t.type === 'chord' ? h('span', { class: 'chord' }, t.text)
         : t.type === 'label' ? h('span', { class: 'chord-label' }, t.text)

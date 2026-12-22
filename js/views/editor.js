@@ -1,5 +1,5 @@
 import { h, icon, iconButton, toast, confirmDialog, debounce } from '../ui.js';
-import { songs } from '../db.js';
+import { songs, annotations } from '../db.js';
 import { normalizeText } from '../chords.js';
 import { renderSheet } from '../sheet.js';
 
@@ -75,6 +75,7 @@ export default async function editor(root, { id } = {}) {
     const ok = await confirmDialog(`¿Borrar “${existing.title}”? No se puede deshacer.`, { ok: 'Borrar', danger: true });
     if (!ok) return;
     await songs.delete(existing.id);
+    await annotations.deleteForSong(existing.id);
     dirty = false;
     toast('Tema borrado.');
     location.hash = '#/';
