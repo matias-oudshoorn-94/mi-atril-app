@@ -67,10 +67,12 @@ export default async function library(root) {
       onchange: (e) => { filter.artist = e.target.value || null; saveFilter(); renderList(); },
     }, h('option', { value: '' }, 'Todos los artistas'),
     artists.map((a) => h('option', { value: a, selected: !!filter.artist && sameCategory(filter.artist, a) }, a)));
-    filtersEl.replaceChildren(
+    // replaceChildren escribiría "false" como texto: se filtran los que no van.
+    filtersEl.replaceChildren(...[
       cats.length > 0 && h('div', { class: 'chip-row lib-cats', role: 'group', 'aria-label': 'Filtrar por categoría' },
         chip('Todas', null), cats.map((c) => chip(c, c))),
-      artistSelect);
+      artistSelect,
+    ].filter(Boolean));
   }
 
   function renderList() {
