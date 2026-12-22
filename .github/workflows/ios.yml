@@ -60,9 +60,12 @@ jobs:
       - name: Clave de App Store Connect
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
         run: |
-          echo "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
-          chmod 600 "$RUNNER_TEMP/AuthKey.p8"
+          mkdir -p "$RUNNER_TEMP/keys"
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8"
+          chmod 600 "$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
 
       # Se compila SIN firmar: firmar acá pediría un perfil de desarrollo, que Apple
       # solo genera si hay dispositivos registrados. La firma de distribución (que no
@@ -118,7 +121,7 @@ jobs:
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath "$RUNNER_TEMP/export" \
             -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
+            -authenticationKeyPath "$ASC_KEY_PATH" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             > "$RUNNER_TEMP/export.log" 2>&1 || {
@@ -128,7 +131,25 @@ jobs:
             }
           tail -n 20 "$RUNNER_TEMP/export.log"
           echo "Listo: build ${{ github.run_number }} subido. Aparece en TestFlight en 10-30 minutos."
+          echo "✅ Subido el build ${{ github.run_number }}. App Store Connect lo procesa en unos minutos y avisa por mail." >> "$GITHUB_STEP_SUMMARY"
+
+      # Si la firma o la subida fallan, el detalle está en los registros de Xcode:
+      # se guardan para descargarlos desde la ejecución (registros-xcode).
+      - name: Juntar los registros de Xcode
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/registros"
+          cp "$RUNNER_TEMP"/*.log "$RUNNER_TEMP/registros/" 2>/dev/null || true
+          cp -R "${TMPDIR:-/tmp}"/*.xcdistributionlogs "$RUNNER_TEMP/registros/" 2>/dev/null || true
+          find "$RUNNER_TEMP/registros" -type f | head -50
+
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: registros-xcode
+          path: ${{ runner.temp }}/registros/
+          if-no-files-found: warn
 
       - name: Borrar la clave
         if: always()
-        run: rm -f "$RUNNER_TEMP/AuthKey.p8"
+        run: rm -rf "$RUNNER_TEMP/keys"
