@@ -7,6 +7,7 @@ import { renderSheet, monoCharRatio } from '../sheet.js';
 import { resolveLine, partDialog, renderParts } from '../parts.js';
 import { musicianDialog, freeColor } from '../musicians.js';
 import { markDialog, enableMarkDrag } from '../marks.js';
+import { categoryField, categoriesOf } from '../categories.js';
 import { canRecord, recordDialog, playButton, stopPlayback, formatTime } from '../audio.js';
 
 const PLACEHOLDER = `Pegá acá la letra con acordes, por ejemplo:
@@ -30,6 +31,10 @@ export default async function editor(root, { id } = {}) {
   let musicians = (song.musicians || []).slice();
   let parts = (song.parts || []).slice();
   let marks = (song.marks || []).slice();
+  let categories = (song.categories || []).slice();
+  // Las categorías ya usadas en este espacio (Personal o la banda), para elegirlas rápido.
+  const knownCategories = categoriesOf((await songs.inSpace(song.bandId ?? null)).filter((s) => s.id !== song.id));
+  const categoriesField = categoryField({ value: categories, known: knownCategories, onChange: (list) => { categories = list; markDirty(); } });
 
   const field = (label, input) => h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), input);
   const title = h('input', { class: 'field-input', value: song.title, placeholder: 'Ej: Lomas de Santa María', maxlength: 120, autocomplete: 'off', oninput: markDirty });
@@ -346,6 +351,7 @@ export default async function editor(root, { id } = {}) {
       musicians,
       parts,
       marks,
+      categories,
       updatedAt: Date.now(),
     });
     if (!existing && !savedOnce && saved.bandId) {
@@ -417,6 +423,7 @@ export default async function editor(root, { id } = {}) {
         field('Tema', title),
         field('Artista', artist),
         field('Tono', key)),
+      categoriesField,
       spaceRow,
       tabs,
       append(layout,

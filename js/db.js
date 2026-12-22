@@ -95,6 +95,8 @@ export function sanitizeSong(input = {}) {
     artist: str(input.artist, 120).trim(),
     key: str(input.key, 12).trim(),
     content: str(input.content, 200_000),
+    // Categorías ("Cumbia", "Rock"…) para ordenar y filtrar el listado.
+    categories: cleanCategories(input.categories),
     // Quién canta o toca cada parte del tema (vale en todos los proyectos).
     musicians: (Array.isArray(input.musicians) ? input.musicians : []).slice(0, 30).map(sanitizeMusician).filter(Boolean),
     parts: (Array.isArray(input.parts) ? input.parts : []).slice(0, 300).map(sanitizePart).filter(Boolean),
@@ -157,6 +159,15 @@ function sanitizeStroke(s) {
 }
 
 /** Parte asignada: rango de líneas, etiqueta ("Coro", "Solo"…) y músicos. */
+function cleanCategories(list) {
+  const out = [];
+  for (const c of Array.isArray(list) ? list : []) {
+    const name = str(c, 30).trim().replace(/\s+/g, ' ');
+    if (name && !out.some((x) => x.toLowerCase() === name.toLowerCase())) out.push(name);
+  }
+  return out.slice(0, 12);
+}
+
 function sanitizeMark(m) {
   if (!m) return null;
   const line = clampInt(m.line, 0, 100_000, null);
