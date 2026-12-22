@@ -95,7 +95,12 @@ async function boot() {
   requestPersistence();
   startSync();
   // En la app nativa los archivos ya están en el iPad: no hace falta service worker.
-  if ('serviceWorker' in navigator && !window.Capacitor?.isNativePlatform?.()) {
+  // En local (localhost) sin service worker: así cada recarga muestra el último cambio.
+  const isLocalDev = ['localhost', '127.0.0.1'].includes(location.hostname);
+  if (isLocalDev && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
+  }
+  if ('serviceWorker' in navigator && !window.Capacitor?.isNativePlatform?.() && !isLocalDev) {
     navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('SW no registrado', err));
   }
 }

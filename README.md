@@ -47,25 +47,25 @@ api/config.sample.php  modelo de configuración (la real vive FUERA de public_ht
 dev/router.php         servidor local que imita el hosting
 ```
 
-## Probar en la compu
+## Probar en la compu (entorno local)
 
-Sin bandas alcanza con archivos estáticos:
-
-```sh
-python3 -m http.server 8000      # abrir http://localhost:8000
-```
-
-Con bandas hace falta PHP 8.1+ (con pdo_mysql) y una base MySQL/MariaDB:
+Necesitás PHP 8.1+ (con `pdo_mysql`) y Docker. Un solo comando levanta todo —app, API y base—:
 
 ```sh
-docker run -d --name miatril-db -p 127.0.0.1:3306:3306 \
-  -e MARIADB_DATABASE=miatril -e MARIADB_USER=miatril -e MARIADB_PASSWORD=devpass \
-  -e MARIADB_RANDOM_ROOT_PASSWORD=1 mariadb:10.11
-cp api/config.sample.php /tmp/mi-atril-config.php    # completar; poner 'mail_debug_log' => true
-MIATRIL_CONFIG=/tmp/mi-atril-config.php php -S 127.0.0.1:8080 dev/router.php
+dev/start.sh            # abrí http://localhost:8080  (Ctrl+C para cortar)
+dev/codigo.sh           # muestra el código para entrar (en local no se mandan mails)
+dev/stop.sh             # apaga la base (los datos quedan para la próxima)
+dev/stop.sh --reset     # apaga y BORRA los datos locales
 ```
 
-Con `mail_debug_log` los códigos de ingreso no se mandan: quedan en `mail.log`, dentro de la carpeta de `storage_dir`.
+- La configuración local se genera sola en `dev/.local/` (no va al repo).
+- En local no hay service worker: cada recarga muestra el último cambio.
+- Cuenta de revisión local: `revision@local.test` con el código `111111`.
+- `dev/start.sh --lan` lo abre a tu red (`http://IP-de-tu-compu:8080`). Ojo: por `http`
+  el navegador del iPad bloquea micrófono y otras funciones; para probar en el iPad usá
+  TestFlight.
+
+Sin bandas también alcanza con archivos estáticos: `python3 -m http.server 8000`.
 
 ## Publicar en Hostinger (appmiatril.com.ar)
 
