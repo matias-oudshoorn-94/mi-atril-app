@@ -192,7 +192,7 @@ button, input, textarea { font: inherit; color: inherit; }
 
 .editor-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
 .editor-pane { display: flex; flex-direction: column; min-width: 0; }
-.pane-toolbar { display: flex; align-items: center; gap: .5rem; min-height: 44px; margin-bottom: .5rem; }
+.pane-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-height: 44px; margin-bottom: .5rem; }
 .pane-hint { font-size: .85rem; color: var(--cream-dim); font-style: italic; }
 
 .lyrics-input {
@@ -662,3 +662,18 @@ a.space-switch { padding-right: .9rem; }
 .part-dots { display: inline-flex; }
 .part-dots i { width: 10px; height: 10px; border-radius: 50%; margin-right: -3px; box-shadow: 0 0 0 1.5px var(--paper); }
 .parts-list-head { margin: 1rem 0 .5rem; font-size: .8rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+
+/* ───────── Etiquetas sueltas ("Platillo", "Percu suave"…) ───────── */
+.mark-row { position: relative; height: 1.45em; }
+.mark-at { position: absolute; bottom: .15em; white-space: nowrap; }
+.mark {
+  display: inline-block; padding: .2em .7em; border: 0; border-radius: 999px;
+  background: var(--paper-ink); color: var(--paper);
+  font-family: var(--font-ui); font-size: .62em; font-weight: 700; letter-spacing: .03em; line-height: 1.3;
+  box-shadow: 0 1px 2px rgb(0 0 0 / .2);
+}
+button.mark { cursor: pointer; }
+button.mark:hover { background: var(--section); }
+button.mark { touch-action: none; user-select: none; -webkit-user-select: none; }
+.mark.is-dragging { position: relative; z-index: 5; cursor: grabbing; box-shadow: 0 6px 16px rgb(0 0 0 / .35); }
+.sheet-body .ln.mark-drop { box-shadow: inset 0 2px 0 var(--section); }

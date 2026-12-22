@@ -3,9 +3,10 @@ import { songs, clips, moveSongToBand } from '../db.js';
 import { currentSpace, bandName, pickBand } from '../space.js';
 import { cachedBands } from '../api.js';
 import { normalizeText, classifyLine } from '../chords.js';
-import { renderSheet } from '../sheet.js';
+import { renderSheet, monoCharRatio } from '../sheet.js';
 import { resolveLine, partDialog, renderParts } from '../parts.js';
 import { musicianDialog, freeColor } from '../musicians.js';
+import { markDialog, enableMarkDrag } from '../marks.js';
 import { canRecord, recordDialog, playButton, stopPlayback, formatTime } from '../audio.js';
 
 const PLACEHOLDER = `Pegá acá la letra con acordes, por ejemplo:
@@ -28,6 +29,7 @@ export default async function editor(root, { id } = {}) {
   const canRecordHere = !!existing && canRecord();
   let musicians = (song.musicians || []).slice();
   let parts = (song.parts || []).slice();
+  let marks = (song.marks || []).slice();
 
   const field = (label, input) => h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), input);
   const title = h('input', { class: 'field-input', value: song.title, placeholder: 'Ej: Lomas de Santa María', maxlength: 120, autocomplete: 'off', oninput: markDirty });
@@ -43,7 +45,7 @@ export default async function editor(root, { id } = {}) {
     return { from, to: Math.max(from, resolveLine(c.to, c.toText, lines)) };
   };
   const updatePreview = () => {
-    preview.replaceChildren(...renderSheet(text.value));
+    preview.replaceChildren(...renderSheet(text.value, existing ? { marks, onMarkClick: editMark } : {}));
     // En cada estrofa: 🎤 para grabarla y ▶ de los audios que empiezan ahí.
     const lines = currentLines();
     for (const stanza of preview.querySelectorAll('.stanza')) {
@@ -150,6 +152,42 @@ export default async function editor(root, { id } = {}) {
     const endRaw = at(Math.max(a, b) - 1);
     const from = resolveLine(startRaw, normalizeText(rawLines[startRaw]), lines);
     return { from, to: Math.max(from, resolveLine(endRaw, normalizeText(rawLines[endRaw]), lines)) };
+  }
+  // ── Etiquetas sueltas ("Platillo", "Percu suave"…): van donde está el cursor ──
+  async function addMark() {
+    const raw = text.value;
+    const pos = text.selectionStart ?? 0;
+    const before = raw.slice(0, pos).split('\n');
+    const rawLine = before.length - 1;
+    const lines = currentLines();
+    const lineText = normalizeText(raw.split('\n')[rawLine] ?? '');
+    const line = resolveLine(rawLine, lineText, lines);
+    const col = Math.max(0, Math.min(before[before.length - 1].length, 500));
+    const where = lineText.trim() ? `${lineText.slice(0, col)}▸${lineText.slice(col)}` : null;
+    const label = await markDialog({ where });
+    if (!label) return;
+    marks.push({ id: crypto.randomUUID(), line, lineText: lines[line] ?? lineText, col, label });
+    markDirty();
+    updatePreview();
+    toast(`Etiqueta “${label}” agregada. En la vista previa, arrastrala para moverla o tocala para cambiarla.`);
+  }
+  async function editMark(mark) {
+    const res = await markDialog({ mark });
+    if (!res) return;
+    marks = res === 'delete' ? marks.filter((m) => m.id !== mark.id) : marks.map((m) => (m.id === mark.id ? { ...m, label: res } : m));
+    markDirty();
+    updatePreview();
+  }
+  if (existing) {
+    enableMarkDrag(preview, {
+      charWidth: (ln) => (parseFloat(getComputedStyle(ln).fontSize) || 14) * monoCharRatio(),
+      onDrop: (id, line, col) => {
+        const lines = currentLines();
+        marks = marks.map((m) => (m.id === id ? { ...m, line, lineText: lines[line] ?? '', col } : m));
+        markDirty();
+        updatePreview();
+      },
+    });
   }
   function recordSelection() {
     const r = selectedRange();
@@ -307,6 +345,7 @@ export default async function editor(root, { id } = {}) {
       content: normalizeText(text.value),
       musicians,
       parts,
+      marks,
       updatedAt: Date.now(),
     });
     if (!existing && !savedOnce && saved.bandId) {
@@ -386,6 +425,7 @@ export default async function editor(root, { id } = {}) {
             h('button', { type: 'button', class: 'btn btn-teal btn-sm', onclick: pasteFromClipboard }, icon('paste', 18), 'Pegar'),
             h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: tidy }, 'Ordenar texto'),
             existing && h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: assignSelection, onpointerdown: (e) => e.preventDefault() }, icon('tag', 16), 'Asignar parte'),
+            existing && h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: addMark, onpointerdown: (e) => e.preventDefault(), title: 'Poné el cursor donde la querés y tocá acá' }, icon('flag', 16), 'Etiqueta'),
             canRecordHere && h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: recordSelection, onpointerdown: (e) => e.preventDefault() }, icon('mic', 16), 'Grabar selección')),
           text),
         h('div', { class: 'editor-pane pane-preview' },

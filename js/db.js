@@ -98,6 +98,8 @@ export function sanitizeSong(input = {}) {
     // Quién canta o toca cada parte del tema (vale en todos los proyectos).
     musicians: (Array.isArray(input.musicians) ? input.musicians : []).slice(0, 30).map(sanitizeMusician).filter(Boolean),
     parts: (Array.isArray(input.parts) ? input.parts : []).slice(0, 300).map(sanitizePart).filter(Boolean),
+    // Etiquetas sueltas ("Platillo", "Percu suave"…) ancladas a una línea y columna.
+    marks: (Array.isArray(input.marks) ? input.marks : []).slice(0, 300).map(sanitizeMark).filter(Boolean),
     // Preferencias de lectura de ESTE dispositivo: no se sincronizan.
     view: {
       fontSize: view.fontSize == null ? null : clampInt(view.fontSize, 10, 64, null),
@@ -155,6 +157,14 @@ function sanitizeStroke(s) {
 }
 
 /** Parte asignada: rango de líneas, etiqueta ("Coro", "Solo"…) y músicos. */
+function sanitizeMark(m) {
+  if (!m) return null;
+  const line = clampInt(m.line, 0, 100_000, null);
+  const label = str(m.label, 40).trim();
+  if (line == null || !label) return null;
+  return { id: str(m.id, 64) || crypto.randomUUID(), line, lineText: str(m.lineText, 1000), col: clampInt(m.col, 0, 500, 0), label };
+}
+
 function sanitizePart(p) {
   if (!p) return null;
   const from = clampInt(p.from, 0, 100_000, null);
