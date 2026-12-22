@@ -508,3 +508,56 @@ button, input, textarea { font: inherit; color: inherit; }
 .pick-people { max-height: 34dvh; }
 .part-preview { margin: 0; padding: .6rem .9rem; border-left: 4px solid var(--teal-light); border-radius: 6px; background: rgb(239 220 176 / .06); font-family: var(--font-mono); font-size: .9rem; color: var(--cream-2); }
 .field-error { margin: .2rem 0 0; color: #f08a78; font-size: .9rem; font-weight: 600; }
+
+/* ───────── Audios por parte ───────── */
+.stanza { position: relative; }
+.stanza-tools { position: absolute; top: 0; right: 0; display: flex; gap: .3rem; align-items: center; font-size: 13px; white-space: nowrap; }
+.stanza-mic {
+  display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--paper-ink) 25%, transparent); background: color-mix(in srgb, var(--paper) 85%, transparent);
+  color: var(--chord);
+}
+.stanza-mic:hover { background: var(--chord); color: var(--paper); }
+.clip-play {
+  display: inline-flex; align-items: center; justify-content: center; gap: .35rem; flex: none;
+  width: 44px; height: 44px; border-radius: 50%; cursor: pointer;
+  border: 2px solid var(--cream-2); background: linear-gradient(180deg, var(--teal-2), var(--teal)); color: var(--cream);
+}
+.clip-play.is-playing { background: linear-gradient(180deg, var(--red-2), var(--red)); }
+.clip-play.is-compact {
+  width: auto; height: 30px; padding: 0 .7rem 0 .55rem; border-width: 1px; border-radius: 999px;
+  font-family: var(--font-ui); font-weight: 700; font-size: 13px; box-shadow: 0 2px 6px rgb(0 0 0 / .2);
+}
+.clip-play.is-compact span { max-width: 10rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clips-panel { margin-top: 1.25rem; }
+.clip-list { display: grid; gap: .5rem; }
+.clip-row { display: flex; align-items: center; gap: .8rem; padding: .45rem .5rem .45rem .5rem; border-radius: 12px; background: rgb(239 220 176 / .06); }
+.clip-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.clip-info .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clip-empty { margin: 0; line-height: 1.5; }
+.clips-layer { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.clips-layer .clip-play { position: absolute; transform: translate(-100%, -15%); pointer-events: auto; }
+
+.dialog-rec .dialog-title { color: #f08a78; }
+.rec-status { display: flex; align-items: center; gap: .8rem; }
+.rec-dot { width: 14px; height: 14px; border-radius: 50%; background: #e63946; box-shadow: 0 0 0 0 rgb(230 57 70 / .6); animation: rec-pulse 1.2s infinite; }
+@keyframes rec-pulse { 70% { box-shadow: 0 0 0 10px rgb(230 57 70 / 0); } 100% { box-shadow: 0 0 0 0 rgb(230 57 70 / 0); } }
+.rec-time { font-family: var(--font-mono); font-weight: 700; font-size: 1.6rem; min-width: 4.5ch; }
+.rec-meter { flex: 1; height: 10px; border-radius: 999px; background: rgb(239 220 176 / .12); overflow: hidden; }
+.rec-meter-fill { height: 100%; background: linear-gradient(90deg, var(--teal-light), #e9b949, #e63946); transform-origin: left; transform: scaleX(0); transition: transform .08s linear; }
+
+/* ───────── Desplazamiento automático ───────── */
+.scroll-panel {
+  position: fixed; z-index: 24; right: calc(1rem + var(--safe-right)); bottom: calc(1rem + var(--safe-bottom));
+  display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; justify-content: flex-end;
+  max-width: calc(100vw - 2rem); padding: .4rem .5rem; border-radius: 22px;
+  background: rgb(27 21 15 / .94); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  border: 2px solid var(--cream-2); box-shadow: var(--shadow); color: var(--cream);
+}
+.annotating .scroll-panel { display: none; }
+.scroll-play { background: var(--red); }
+.scroll-play:hover { background: var(--red-2); }
+.speed-label { min-width: 6.5rem; text-align: center; font-size: .85rem; font-weight: 600; color: var(--cream-2); }
+.voice-btn.is-listening { background: var(--red); border-color: var(--cream-2); animation: rec-pulse-btn 1.6s infinite; }
+@keyframes rec-pulse-btn { 50% { filter: brightness(1.25); } }
+.ln.is-current { box-shadow: -.5em 0 0 -.2em var(--chord); }

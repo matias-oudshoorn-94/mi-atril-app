@@ -56,6 +56,9 @@ const ICONS = {
   prev: 'M19 20L9 12l10-8ZM5 19V5',
   next: 'M5 4l10 8-10 8ZM19 5v14',
   tag: 'M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8ZM7.5 7.5h.01',
+  pause: 'M7 4h3v16H7ZM14 4h3v16h-3Z',
+  mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM19 11a7 7 0 0 1-14 0M12 18v3M8 21h8',
+  autoscroll: 'M7 5l5 5 5-5M7 13l5 5 5-5',
   doc: 'M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8ZM14 3v5h5M9 13h6M9 17h4',
 };
 
@@ -161,9 +164,10 @@ export function debounce(fn, ms) {
 }
 
 /** Texto para el resultado de importar un respaldo o un proyecto compartido. */
-export function importSummary({ songs = 0, projects = 0 } = {}) {
+export function importSummary({ songs = 0, projects = 0, clips = 0 } = {}) {
   const parts = [];
   if (songs) parts.push(`${songs} tema${songs === 1 ? '' : 's'}`);
   if (projects) parts.push(`${projects} proyecto${projects === 1 ? '' : 's'}`);
+  if (clips) parts.push(`${clips} audio${clips === 1 ? '' : 's'}`);
   return parts.length ? `Se importaron ${parts.join(' y ')}.` : 'No había nada nuevo para importar.';
 }

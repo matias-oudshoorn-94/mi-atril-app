@@ -2,7 +2,7 @@
 // sin servidor ni cuentas. El respaldo es un archivo JSON exportable.
 
 const DB_NAME = 'mi-atril';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 let dbPromise;
 
 function openDb() {
@@ -17,6 +17,10 @@ function openDb() {
       }
       // v3: proyectos (listas de temas con músicos).
       if (!db.objectStoreNames.contains('projects')) db.createObjectStore('projects', { keyPath: 'id' });
+      // v4: audios grabados para una parte del tema (coro, solo…).
+      if (!db.objectStoreNames.contains('clips')) {
+        db.createObjectStore('clips', { keyPath: 'id' }).createIndex('songId', 'songId');
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -55,6 +59,7 @@ export function sanitizeSong(input = {}) {
       fontSize: view.fontSize == null ? null : clampInt(view.fontSize, 10, 64, null),
       columns: clampInt(view.columns, 1, 2, 1),
       transpose: clampInt(view.transpose, -11, 11, 0),
+      scrollSpeed: clampInt(view.scrollSpeed, 1, 20, 6),
     },
     createdAt: Number.isFinite(input.createdAt) ? input.createdAt : now,
     updatedAt: Number.isFinite(input.updatedAt) ? input.updatedAt : now,
@@ -182,6 +187,64 @@ export const projects = {
   },
 };
 
+// ── Audios por parte ──
+const AUDIO_MIME_RE = /^audio\/(?:mp4|webm|ogg|mpeg|aac|x-m4a|wav)(?:;[\w=.,\s-]*)?$/i;
+const MAX_CLIP_BYTES = 20 * 1024 * 1024;
+
+export function sanitizeClip(input = {}) {
+  if (!isId(input.songId) || !(input.blob instanceof Blob)) return null;
+  const mime = AUDIO_MIME_RE.test(input.blob.type) ? input.blob.type : 'audio/mp4';
+  if (input.blob.size > MAX_CLIP_BYTES) return null;
+  const from = clampInt(input.from, 0, 100_000, 0);
+  const to = clampInt(input.to, 0, 100_000, from);
+  return {
+    id: str(input.id, 64) || crypto.randomUUID(),
+    songId: input.songId,
+    from: Math.min(from, to),
+    to: Math.max(from, to),
+    fromText: str(input.fromText, 1000),
+    toText: str(input.toText, 1000),
+    label: str(input.label, 60).trim() || 'Audio',
+    duration: Number.isFinite(input.duration) ? Math.max(0, Math.min(3600, input.duration)) : 0,
+    blob: input.blob.type === mime ? input.blob : new Blob([input.blob], { type: mime }),
+    createdAt: Number.isFinite(input.createdAt) ? input.createdAt : Date.now(),
+  };
+}
+
+const forSong = (store, songId) => run(store, 'readonly', (s) => s.index('songId').getAll(IDBKeyRange.only(songId)));
+const deleteBySong = (store, songId) => run(store, 'readwrite', (s) => {
+  const req = s.index('songId').openKeyCursor(IDBKeyRange.only(songId));
+  req.onsuccess = () => {
+    const cursor = req.result;
+    if (cursor) { s.delete(cursor.primaryKey); cursor.continue(); }
+  };
+});
+
+export const clips = {
+  forSong: async (songId) => (await forSong('clips', songId)).sort((a, b) => a.from - b.from || a.createdAt - b.createdAt),
+  put: async (clip) => { const clean = sanitizeClip(clip); if (!clean) throw new Error('No se pudo guardar el audio.'); await run('clips', 'readwrite', (s) => s.put(clean)); return clean; },
+  delete: (id) => run('clips', 'readwrite', (s) => s.delete(id)),
+  deleteForSong: (songId) => deleteBySong('clips', songId),
+  all: () => run('clips', 'readonly', (s) => s.getAll()),
+};
+
+// Los audios viajan en los respaldos como data URL (base64).
+const blobToDataUrl = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(r.result);
+  r.onerror = () => reject(r.error);
+  r.readAsDataURL(blob);
+});
+async function dataUrlToBlob(url) {
+  const m = /^data:(audio\/[\w.+-]+(?:;[\w=.+-]+)*?);base64,([A-Za-z0-9+/=]+)$/.exec(String(url || ''));
+  if (!m || m[2].length > MAX_CLIP_BYTES * 1.4) return null;
+  const bytes = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
+  return new Blob([bytes], { type: m[1] });
+}
+async function serializeClips(list) {
+  return Promise.all(list.map(async ({ blob, ...rest }) => ({ ...rest, audio: await blobToDataUrl(blob) })));
+}
+
 export async function exportBackup() {
   return {
     app: 'mi-atril',
@@ -190,6 +253,7 @@ export async function exportBackup() {
     songs: await songs.all(),
     annotations: await annotations.all(),
     projects: await projects.all(),
+    clips: await serializeClips(await clips.all()),
   };
 }
 
@@ -207,6 +271,7 @@ export async function exportProject(projectId) {
     songs: list,
     annotations: anns,
     projects: [project],
+    clips: await serializeClips((await Promise.all(list.map((s) => clips.forSong(s.id)))).flat()),
   };
 }
 
@@ -238,7 +303,15 @@ export async function importBackup(data) {
     await run('projects', 'readwrite', (s) => s.put(project));
     importedProjects++;
   }
-  return { songs: imported, projects: importedProjects };
+  let importedClips = 0;
+  for (const raw of Array.isArray(data.clips) ? data.clips : []) {
+    const blob = await dataUrlToBlob(raw?.audio);
+    const clip = blob && sanitizeClip({ ...raw, blob });
+    if (!clip || (await run('clips', 'readonly', (s) => s.get(clip.id)))) continue;
+    await run('clips', 'readwrite', (s) => s.put(clip));
+    importedClips++;
+  }
+  return { songs: imported, projects: importedProjects, clips: importedClips };
 }
 
 /** Pide al navegador que no borre los datos por falta de espacio. */

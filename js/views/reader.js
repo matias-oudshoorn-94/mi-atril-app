@@ -1,9 +1,11 @@
 import { h, icon, iconButton, toast, confirmDialog, debounce, avatar } from '../ui.js';
-import { songs, annotations, projects } from '../db.js';
+import { songs, annotations, projects, clips } from '../db.js';
 import { transposeChord, isChord, longestLine, normalizeText, classifyLine } from '../chords.js';
 import { renderParts, partDialog, resolveLine, expandRange, stanzaRange } from '../parts.js';
 import { renderSheet, fitFontSize, monoCharRatio } from '../sheet.js';
 import { createInkLayer, PEN_COLORS, HL_COLORS, PEN_SIZES } from '../ink.js';
+import { playButton, stopPlayback } from '../audio.js';
+import { voiceSupported, createMatcher, createListener } from '../follow.js';
 
 const THEME_KEY = 'mi-atril:theme';
 const INK_PREFS_KEY = 'mi-atril:ink';
@@ -59,7 +61,8 @@ export default async function reader(root, { id, projectId }) {
 
   const saved = await annotations.get(song.id, LAYER);
 
-  const view = { fontSize: null, columns: 1, transpose: 0, ...song.view };
+  const view = { fontSize: null, columns: 1, transpose: 0, scrollSpeed: 6, ...song.view };
+  const songClips = await clips.forSong(song.id);
   const lines = normalizeText(song.content).split('\n');
   let theme = localStorage.getItem(THEME_KEY) || 'paper';
   let annotating = false;
@@ -68,7 +71,8 @@ export default async function reader(root, { id, projectId }) {
 
   const body = h('div', { class: `sheet-body${project ? ' has-gutter' : ''}` });
   const partsLayer = project && h('div', { class: 'parts-layer', 'aria-hidden': 'true' });
-  const surface = h('div', { class: 'sheet-canvas' }, partsLayer, body);
+  const clipsLayer = songClips.length > 0 && h('div', { class: 'clips-layer' });
+  const surface = h('div', { class: 'sheet-canvas' }, partsLayer, body, clipsLayer);
   let parts = saved.parts || [];
   const keyLabel = h('span', { class: 'transpose-label' });
   const sizeLabel = h('span', { class: 'size-label' });
@@ -139,6 +143,7 @@ export default async function reader(root, { id, projectId }) {
         themeBtn,
         canFullscreen && iconButton('expand', 'Pantalla completa', toggleFullscreen),
         h('a', { class: 'icon-btn', href: `#/tema/${song.id}/editar`, 'aria-label': 'Editar letra', title: 'Editar letra' }, icon('doc')))),
+    iconButton('autoscroll', 'Desplazamiento automático', () => toggleScrollPanel()),
     h('button', { type: 'button', class: 'btn btn-red btn-sm annotate-btn', onclick: () => setAnnotating(true) }, icon('draw', 18), h('span', { class: 'hide-sm' }, 'Anotar')),
   );
 
@@ -299,6 +304,22 @@ export default async function reader(root, { id, projectId }) {
     sizeLabel.textContent = view.fontSize == null ? 'Auto' : `${currentSize}`;
     ink.render();
     drawParts();
+    drawClips();
+  }
+
+  // ── Audios grabados en el editor: ▶ al lado de su parte ──
+  function drawClips() {
+    if (!clipsLayer) return;
+    const nodes = [];
+    for (const c of songClips) {
+      const from = resolveLine(c.from, c.fromText, lines);
+      const box = ink.boxes.get(from) || [...ink.boxes.values()].find((b) => b.i >= from);
+      if (!box) continue;
+      const btn = playButton(c, { compact: true });
+      Object.assign(btn.style, { left: `${box.x + box.w}px`, top: `${box.y}px` });
+      nodes.push(btn);
+    }
+    clipsLayer.replaceChildren(...nodes);
   }
 
   // ── Partes (coros, solos…) ──
@@ -375,6 +396,113 @@ export default async function reader(root, { id, projectId }) {
     saveTimer = setTimeout(() => { saveTimer = null; songs.put({ ...song, view: { ...view } }).catch(() => {}); }, 400);
   }
 
+  // ── Desplazamiento automático: por velocidad o siguiendo la voz ──
+  let scrolling = false;
+  let scrollRaf = 0;
+  let lastT = 0;
+  let carry = 0;
+  const playBtn = h('button', { type: 'button', class: 'icon-btn scroll-play', 'aria-label': 'Empezar a desplazar', onclick: () => setScrolling(!scrolling) }, icon('play'));
+  const speedLabel = h('span', { class: 'speed-label' });
+  const voiceBtn = voiceSupported() && h('button', {
+    type: 'button', class: 'btn btn-ghost btn-sm voice-btn', 'aria-pressed': 'false',
+    title: 'Experimental: la hoja sigue lo que cantás', onclick: () => setVoice(!listener.active),
+  }, icon('mic', 16), 'Seguir mi voz');
+  const scrollPanel = h('div', { class: 'scroll-panel', hidden: true, role: 'toolbar', 'aria-label': 'Desplazamiento automático' },
+    playBtn,
+    h('div', { class: 'control-group' },
+      h('button', { type: 'button', class: 'icon-btn text-btn', 'aria-label': 'Más lento', onclick: () => setSpeed(view.scrollSpeed - 1) }, '−'),
+      speedLabel,
+      h('button', { type: 'button', class: 'icon-btn text-btn', 'aria-label': 'Más rápido', onclick: () => setSpeed(view.scrollSpeed + 1) }, '+')),
+    voiceBtn,
+    iconButton('close', 'Cerrar', () => { setScrolling(false); setVoice(false); scrollPanel.hidden = true; }));
+
+  function setSpeed(level) {
+    view.scrollSpeed = Math.min(20, Math.max(1, level));
+    speedLabel.textContent = `Velocidad ${view.scrollSpeed}`;
+    persist();
+  }
+  function toggleScrollPanel() {
+    scrollPanel.hidden = !scrollPanel.hidden;
+    if (scrollPanel.hidden) { setScrolling(false); setVoice(false); }
+  }
+  function frame(t) {
+    if (!scrolling) return;
+    const dt = Math.min(0.1, (t - (lastT || t)) / 1000);
+    lastT = t;
+    // Velocidad 1..20 → 0.06..1.2 líneas de letra por segundo, proporcional al tamaño.
+    carry += view.scrollSpeed * 0.06 * currentSize * dt;
+    const step = Math.floor(carry);
+    if (step >= 1) { window.scrollBy(0, step); carry -= step; }
+    const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+    if (atBottom) { setScrolling(false); return; }
+    scrollRaf = requestAnimationFrame(frame);
+  }
+  function setScrolling(on) {
+    scrolling = on;
+    cancelAnimationFrame(scrollRaf);
+    playBtn.replaceChildren(icon(on ? 'pause' : 'play'));
+    playBtn.setAttribute('aria-label', on ? 'Pausar' : 'Empezar a desplazar');
+    if (on) {
+      if (listener.active) setVoice(false);
+      lastT = 0;
+      carry = 0;
+      scrollRaf = requestAnimationFrame(frame);
+    }
+  }
+
+  const matcher = createMatcher(lines);
+  let currentLineEl = null;
+  function followLine(i) {
+    const el = body.querySelector(`.ln[data-i="${i}"]`);
+    if (!el) return;
+    currentLineEl?.classList.remove('is-current');
+    el.classList.add('is-current');
+    currentLineEl = el;
+    // La línea que se canta queda en el tercio superior de la pantalla.
+    const anchor = el.closest('.pair') || el;
+    const top = anchor.getBoundingClientRect().top + window.scrollY - window.innerHeight * 0.28;
+    if (Math.abs(top - window.scrollY) > currentSize) window.scrollTo({ top, behavior: 'smooth' });
+  }
+  const listener = createListener({
+    lang: /^es/i.test(navigator.language) ? navigator.language : 'es-AR',
+    onHeard: (text) => { const i = matcher.update(text); if (i != null) followLine(i); },
+    onState: (state) => {
+      if (state === 'denied') { toast('Sin permiso para el micrófono o el reconocimiento de voz.'); paintVoice(false); }
+      if (state === 'error') { toast('El reconocimiento de voz no está disponible ahora (¿sin internet?).'); paintVoice(false); }
+    },
+  });
+  function paintVoice(on) {
+    if (!voiceBtn) return;
+    voiceBtn.setAttribute('aria-pressed', String(on));
+    voiceBtn.classList.toggle('is-listening', on);
+  }
+  function setVoice(on) {
+    if (!voiceBtn) return;
+    if (on) {
+      if (!matcher.size) { toast('Este tema no tiene letra para seguir.'); return; }
+      setScrolling(false);
+      // Arranca desde lo que se ve en pantalla.
+      const visible = [...ink.boxes.values()].find((b) => b.y + surface.getBoundingClientRect().top >= window.innerHeight * 0.2);
+      matcher.seek(visible ? visible.i : 0);
+      listener.start();
+      toast('Escuchando… cantá y la hoja te sigue. (Experimental)');
+    } else {
+      listener.stop();
+      currentLineEl?.classList.remove('is-current');
+    }
+    paintVoice(on && listener.active);
+  }
+  // Si el músico scrollea a mano mientras se sigue la voz, se reubica ahí.
+  const onManualScroll = debounce(() => {
+    if (!listener.active) return;
+    const visible = [...ink.boxes.values()].find((b) => b.y + surface.getBoundingClientRect().top >= window.innerHeight * 0.2);
+    if (visible) matcher.seek(visible.i);
+  }, 500);
+  window.addEventListener('touchend', onManualScroll, { passive: true });
+  window.addEventListener('wheel', onManualScroll, { passive: true });
+  setSpeed(view.scrollSpeed);
+  stage.append(scrollPanel);
+
   // ── Pantalla siempre encendida mientras se lee ──
   let wakeLock = null;
   async function keepAwake() {
@@ -404,6 +532,12 @@ export default async function reader(root, { id, projectId }) {
       case 'ArrowRight': if (nextHref) { e.preventDefault(); location.hash = nextHref; } break;
       case 'ArrowLeft': if (prevHref) { e.preventDefault(); location.hash = prevHref; } break;
       case 'Escape': if (annotating) setAnnotating(false); break;
+      case 'Enter': case 'p': case 'P':
+        // Muchas pedaleras tienen un botón que manda Enter: arranca/pausa el desplazamiento.
+        e.preventDefault();
+        scrollPanel.hidden = false;
+        setScrolling(!scrolling);
+        break;
       default:
     }
   }
@@ -424,6 +558,11 @@ export default async function reader(root, { id, projectId }) {
       resizeObserver.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
       document.removeEventListener('keydown', onKey);
+      window.removeEventListener('touchend', onManualScroll);
+      window.removeEventListener('wheel', onManualScroll);
+      setScrolling(false);
+      listener.stop();
+      stopPlayback();
       wakeLock?.release().catch(() => {});
       document.body.classList.remove('is-reading');
       if (saveTimer) { clearTimeout(saveTimer); songs.put({ ...song, view: { ...view } }).catch(() => {}); }

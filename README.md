@@ -24,6 +24,8 @@ js/chords.js           detección de acordes, secciones y transposición
 js/sheet.js            dibuja la hoja (letra + acordes) y ajusta el tamaño
 js/ink.js              anotaciones con Apple Pencil (lapicera, resaltador, borrador)
 js/parts.js            partes asignadas (coro, solo…) dibujadas al margen
+js/audio.js            grabar y reproducir audios por parte
+js/follow.js           "seguir mi voz": reconocimiento de voz → línea de la letra
 js/db.js               almacenamiento local (temas, anotaciones, proyectos) y respaldos
 js/files.js            compartir (AirDrop, WhatsApp…) e importar archivos
 js/ui.js               helpers de interfaz
@@ -65,3 +67,7 @@ datos guardados.
 - [x] **Etapa 4**: partes asignadas en el proyecto: tocar una estrofa o arrastrar sobre
       líneas y asignar "Coro", "Solo", "Voz"… a uno o más músicos. Barra de color al margen
       con la etiqueta, tinte detrás de la letra y "Ver: Ana" destaca sus partes.
+- [x] **Etapa 5**: audios por parte (🎤 en cada estrofa del editor o sobre una selección; se
+      guardan solos y se reproducen con ▶ en el editor y en el atril). Desplazamiento
+      automático con velocidad ajustable (Enter/P desde la pedalera) y, experimental,
+      "Seguir mi voz" con el reconocimiento de voz del navegador.
