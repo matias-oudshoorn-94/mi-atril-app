@@ -1,4 +1,5 @@
 # Arma la app de iPad/iPhone en una Mac de GitHub y la sube a TestFlight.
+# Respaldo de Codemagic (codemagic.yaml): los dos usan native/build-ios.sh.
 # Se corre a mano: GitHub → Actions → "App Store (TestFlight)" → Run workflow.
 #
 # Secrets necesarios (GitHub → Settings → Secrets and variables → Actions):
@@ -31,8 +32,6 @@ jobs:
   build:
     runs-on: ${{ inputs.mac || 'macos-15' }}
     timeout-minutes: 45
-    env:
-      BUNDLE_ID: ar.com.appmiatril.app
     steps:
       - uses: actions/checkout@v5
 
@@ -40,129 +39,30 @@ jobs:
         with:
           xcode-version: latest-stable
 
-      - name: Versión de Xcode
-        run: |
-          echo "🖥️ Mac: ${{ inputs.mac || 'macos-15' }} · $(xcodebuild -version | tr '\n' ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
-
       - uses: actions/setup-node@v5
         with:
           node-version: 24
 
-      - name: Verificar secrets
-        env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-        run: |
-          missing=0
-          for v in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
-            if [ -z "${!v}" ]; then echo "::error::Falta el secret $v"; missing=1; fi
-          done
-          exit $missing
-
-      - name: Preparar la app web y el proyecto iOS
+      - name: Armar y subir a TestFlight
         working-directory: native
-        run: |
-          npm install --no-audit --no-fund
-          ./prepare-www.sh
-          npx cap add ios
-          npx cap sync ios
-          ./patch-ios.sh
-
-      - name: Clave de App Store Connect
-        env:
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/keys"
-          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8"
-          chmod 600 "$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8"
-          echo "ASC_KEY_PATH=$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
-
-      # Se compila SIN firmar: firmar acá pediría un perfil de desarrollo, que Apple
-      # solo genera si hay dispositivos registrados. La firma de distribución (que no
-      # necesita dispositivos) la hace el paso siguiente, en la nube de Apple.
-      - name: Compilar (archive sin firmar)
-        working-directory: native/ios/App
-        env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          VERSION=$(node -p "require('../../package.json').version")
-          if [ -d App.xcworkspace ]; then TARGET=(-workspace App.xcworkspace); else TARGET=(-project App.xcodeproj); fi
-          xcodebuild archive "${TARGET[@]}" \
-            -scheme App -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/App.xcarchive" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            CODE_SIGN_STYLE=Automatic \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
-            MARKETING_VERSION="$VERSION" \
-            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
-            > "$RUNNER_TEMP/archive.log" 2>&1 || {
-              echo "::group::Errores"
-              grep -E "error:|warning: .*(sign|profile|certificate)|No profiles|requires a provisioning|no devices" "$RUNNER_TEMP/archive.log" | sort -u | head -60
-              echo "::endgroup::"
-              grep -E "error:" "$RUNNER_TEMP/archive.log" | sort -u | head -5 | while read -r l; do echo "::error::$l"; done
-              tail -n 60 "$RUNNER_TEMP/archive.log"
-              exit 1
-            }
-          tail -n 15 "$RUNNER_TEMP/archive.log"
-
-      - name: Firmar para distribución y subir a App Store Connect (TestFlight)
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          WORK_DIR: ${{ runner.temp }}/mi-atril-ci
         run: |
-          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-            <key>method</key><string>app-store-connect</string>
-            <key>destination</key><string>upload</string>
-            <key>teamID</key><string>$APPLE_TEAM_ID</string>
-            <key>signingStyle</key><string>automatic</string>
-            <key>manageAppVersionAndBuildNumber</key><false/>
-          </dict></plist>
-          PLIST
-          xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/App.xcarchive" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
-            -exportPath "$RUNNER_TEMP/export" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            > "$RUNNER_TEMP/export.log" 2>&1 || {
-              grep -E "error:" "$RUNNER_TEMP/export.log" | sort -u | head -5 | while read -r l; do echo "::error::$l"; done
-              tail -n 80 "$RUNNER_TEMP/export.log"
-              exit 1
-            }
-          tail -n 20 "$RUNNER_TEMP/export.log"
-          echo "Listo: build ${{ github.run_number }} subido. Aparece en TestFlight en 10-30 minutos."
-          echo "✅ Subido el build ${{ github.run_number }}. App Store Connect lo procesa en unos minutos y avisa por mail." >> "$GITHUB_STEP_SUMMARY"
+          ./build-ios.sh 2>&1 | tee "$RUNNER_TEMP/build.log"
+          grep -E "^(🖥️|🔢|✅)" "$RUNNER_TEMP/build.log" >> "$GITHUB_STEP_SUMMARY" || true
+        shell: bash -o pipefail {0}
 
       # Si la firma o la subida fallan, el detalle está en los registros de Xcode:
       # se guardan para descargarlos desde la ejecución (registros-xcode).
-      - name: Juntar los registros de Xcode
-        if: failure()
-        run: |
-          mkdir -p "$RUNNER_TEMP/registros"
-          cp "$RUNNER_TEMP"/*.log "$RUNNER_TEMP/registros/" 2>/dev/null || true
-          cp -R "${TMPDIR:-/tmp}"/*.xcdistributionlogs "$RUNNER_TEMP/registros/" 2>/dev/null || true
-          find "$RUNNER_TEMP/registros" -type f | head -50
-
       - uses: actions/upload-artifact@v5
         if: failure()
         with:
           name: registros-xcode
-          path: ${{ runner.temp }}/registros/
+          path: |
+            ${{ runner.temp }}/mi-atril-ci/*.log
+            ${{ runner.temp }}/mi-atril-ci/*.xcdistributionlogs
           if-no-files-found: warn
-
-      - name: Borrar la clave
-        if: always()
-        run: rm -rf "$RUNNER_TEMP/keys"

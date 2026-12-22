@@ -102,6 +102,21 @@ Desde el App Store (o TestFlight mientras está en prueba). La web solo muestra 
 para descargarla; cuando la app esté publicada, poné su link en `data-store-url` del botón
 en `index.html`.
 
+### Armar la app de iOS y subirla a TestFlight
+
+Sin Mac propia: se arma en una Mac de **Codemagic** (`codemagic.yaml`) o, de respaldo, de
+**GitHub Actions** (`.github/workflows/ios.yml`). Los dos corren `native/build-ios.sh`:
+genera el proyecto con Capacitor, compila sin firmar y lo firma y sube con la clave de
+API de App Store Connect (firma en la nube de Apple, sin certificados a mano).
+
+Codemagic, una sola vez:
+1. Entrar a codemagic.io con GitHub y agregar el repo `mi-atril-app` (tipo *codemagic.yaml*).
+2. En la app → *Environment variables*: crear el grupo **app_store** con `APPLE_TEAM_ID`,
+   `ASC_KEY_ID`, `ASC_ISSUER_ID` y `ASC_KEY_P8` (el .p8 completo), todas *Secure*.
+3. *Start new build* → rama `main` → workflow **TestFlight**.
+
+El número de build sale de la fecha y hora (ej. `261222.1547`), así nunca se repite.
+
 ## Hoja de ruta
 
 - [x] **Etapa 1**: biblioteca de temas, editor con vista previa, lectura a pantalla completa
@@ -123,5 +138,5 @@ en `index.html`.
 - [x] **Etapa 6**: bandas. Cuenta con código por mail, crear banda, invitar por link o
       código, roles admin/músico, espacio Personal/Banda, pasar temas y proyectos a una
       banda, sincronización automática (también offline: se sube al volver la conexión).
-- [ ] **Etapa 7**: app nativa para la App Store (Capacitor + GitHub Actions en macOS),
+- [ ] **Etapa 7**: app nativa para la App Store (Capacitor + Codemagic / GitHub Actions en macOS),
       reconocimiento de voz nativo y "Iniciar sesión con Apple".

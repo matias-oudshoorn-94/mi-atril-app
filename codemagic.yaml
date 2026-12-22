@@ -1,0 +1,29 @@
+# Codemagic: arma la app de iOS en una Mac y la sube a TestFlight.
+# Se corre a mano: codemagic.io → la app → "Start new build" → workflow "TestFlight".
+#
+# Las claves NO van en el repo: van en Codemagic, en un grupo de variables llamado
+# "app_store" (la app → Environment variables), todas marcadas como "Secure":
+#   APPLE_TEAM_ID   ID de equipo de Apple Developer (10 caracteres)
+#   ASC_KEY_ID      ID de la clave de API de App Store Connect
+#   ASC_ISSUER_ID   Issuer ID de esa clave
+#   ASC_KEY_P8      contenido completo del archivo AuthKey_XXXX.p8
+#
+# Los pasos son los de native/build-ios.sh (los mismos que usa GitHub Actions).
+workflows:
+  testflight:
+    name: TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      groups:
+        - app_store
+      vars:
+        WORK_DIR: /tmp/mi-atril-ci
+      node: 24
+      xcode: latest
+    scripts:
+      - name: Armar y subir a TestFlight
+        script: ./native/build-ios.sh
+    artifacts:
+      - /tmp/mi-atril-ci/*.log
+      - /tmp/mi-atril-ci/*.xcdistributionlogs
