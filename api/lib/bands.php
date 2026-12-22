@@ -1,0 +1,149 @@
+<?php
+// Bandas: espacios de trabajo compartidos. Roles: admin (invita, saca, renombra) y member.
+declare(strict_types=1);
+
+function invite_code(): string
+{
+    // Sin letras confusas (0/O, 1/I/L).
+    $alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    $code = '';
+    for ($i = 0; $i < 8; $i++) $code .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+    return $code;
+}
+
+/** Devuelve el rol del usuario en la banda o lanza 403/404. */
+function require_member(string $bandId, bool $admin = false): array
+{
+    if (!is_uuid($bandId)) throw new HttpError(404, 'Esa banda no existe.');
+    $user = current_user();
+    $q = db()->prepare('SELECT b.*, m.role FROM bands b JOIN band_members m ON m.band_id = b.id AND m.user_id = ? WHERE b.id = ?');
+    $q->execute([$user['id'], $bandId]);
+    $band = $q->fetch();
+    if (!$band) throw new HttpError(404, 'Esa banda no existe o no sos miembro.');
+    if ($admin && $band['role'] !== 'admin') throw new HttpError(403, 'Solo un administrador de la banda puede hacer esto.');
+    return $band;
+}
+
+function band_payload(array $band): array
+{
+    $q = db()->prepare('SELECT u.id, u.name, u.email, m.role, m.joined_at FROM band_members m JOIN users u ON u.id = m.user_id WHERE m.band_id = ? ORDER BY m.joined_at');
+    $q->execute([$band['id']]);
+    $members = array_map(fn ($m) => [
+        'id' => $m['id'], 'name' => $m['name'], 'email' => $m['email'], 'role' => $m['role'], 'joinedAt' => (int) $m['joined_at'],
+    ], $q->fetchAll());
+    $out = ['id' => $band['id'], 'name' => $band['name'], 'role' => $band['role'], 'members' => $members];
+    // El código de invitación solo lo ven los administradores.
+    if ($band['role'] === 'admin') $out['inviteCode'] = $band['invite_code'];
+    return $out;
+}
+
+function bands_list(): never
+{
+    $user = current_user();
+    $q = db()->prepare('SELECT b.*, m.role FROM bands b JOIN band_members m ON m.band_id = b.id WHERE m.user_id = ? ORDER BY b.name');
+    $q->execute([$user['id']]);
+    json_out(['bands' => array_map('band_payload', $q->fetchAll())]);
+}
+
+function bands_create(): never
+{
+    $user = current_user();
+    $name = str_field(body(), 'name', 120, true);
+    rate_limit('band-create:' . $user['id'], 20, 86400);
+    $pdo = db();
+    $id = uuid();
+    $pdo->beginTransaction();
+    $pdo->prepare('INSERT INTO bands (id, name, invite_code, created_by, created_at) VALUES (?, ?, ?, ?, ?)')
+        ->execute([$id, $name, invite_code(), $user['id'], now_ms()]);
+    $pdo->prepare('INSERT INTO band_members (band_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)')
+        ->execute([$id, $user['id'], 'admin', now_ms()]);
+    $pdo->commit();
+    json_out(['band' => band_payload(require_member($id))], 201);
+}
+
+function bands_get(string $id): never
+{
+    json_out(['band' => band_payload(require_member($id))]);
+}
+
+function bands_join(): never
+{
+    $user = current_user();
+    rate_limit('join:' . $user['id'], 20, 3600);
+    $code = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string) (body()['code'] ?? '')));
+    $q = db()->prepare('SELECT * FROM bands WHERE invite_code = ?');
+    $q->execute([$code]);
+    $band = $q->fetch();
+    if (!$band) throw new HttpError(404, 'Ese código de invitación no es válido.');
+    db()->prepare('INSERT IGNORE INTO band_members (band_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)')
+        ->execute([$band['id'], $user['id'], 'member', now_ms()]);
+    json_out(['band' => band_payload(require_member($band['id']))]);
+}
+
+function bands_rename(string $id): never
+{
+    require_member($id, true);
+    $name = str_field(body(), 'name', 120, true);
+    db()->prepare('UPDATE bands SET name = ? WHERE id = ?')->execute([$name, $id]);
+    json_out(['band' => band_payload(require_member($id))]);
+}
+
+function bands_rotate_invite(string $id): never
+{
+    require_member($id, true);
+    db()->prepare('UPDATE bands SET invite_code = ? WHERE id = ?')->execute([invite_code(), $id]);
+    json_out(['band' => band_payload(require_member($id))]);
+}
+
+function bands_set_role(string $id, string $userId): never
+{
+    require_member($id, true);
+    $role = (body()['role'] ?? '') === 'admin' ? 'admin' : 'member';
+    if ($role === 'member') ensure_other_admin($id, $userId);
+    db()->prepare('UPDATE band_members SET role = ? WHERE band_id = ? AND user_id = ?')->execute([$role, $id, $userId]);
+    json_out(['band' => band_payload(require_member($id))]);
+}
+
+/** Una banda no puede quedarse sin administradores. */
+function ensure_other_admin(string $bandId, string $userId): void
+{
+    $q = db()->prepare("SELECT COUNT(*) FROM band_members WHERE band_id = ? AND role = 'admin' AND user_id <> ?");
+    $q->execute([$bandId, $userId]);
+    if ((int) $q->fetchColumn() === 0) throw new HttpError(409, 'La banda necesita al menos otro administrador.');
+}
+
+function bands_remove_member(string $id, string $userId): never
+{
+    $user = current_user();
+    $band = require_member($id, $userId !== $user['id']); // salir uno mismo no requiere ser admin
+    $q = db()->prepare('SELECT COUNT(*) FROM band_members WHERE band_id = ?');
+    $q->execute([$id]);
+    $count = (int) $q->fetchColumn();
+    if ($count > 1) {
+        $q = db()->prepare('SELECT role FROM band_members WHERE band_id = ? AND user_id = ?');
+        $q->execute([$id, $userId]);
+        if ($q->fetchColumn() === 'admin') ensure_other_admin($id, $userId);
+    }
+    db()->prepare('DELETE FROM band_members WHERE band_id = ? AND user_id = ?')->execute([$id, $userId]);
+    if ($count <= 1) delete_band_data($id); // era el último: se borra la banda
+    json_out(['ok' => true, 'deleted' => $count <= 1]);
+}
+
+function bands_delete(string $id): never
+{
+    require_member($id, true);
+    delete_band_data($id);
+    json_out(['ok' => true]);
+}
+
+function delete_band_data(string $id): void
+{
+    $pdo = db();
+    foreach (['records', 'band_members'] as $table) $pdo->prepare("DELETE FROM $table WHERE band_id = ?")->execute([$id]);
+    $pdo->prepare('DELETE FROM bands WHERE id = ?')->execute([$id]);
+    $dir = storage_dir() . '/bands/' . $id;
+    if (is_dir($dir)) {
+        foreach (glob($dir . '/*') ?: [] as $file) @unlink($file);
+        @rmdir($dir);
+    }
+}

@@ -1,6 +1,7 @@
 import { h, icon, showDialog, avatar, toast } from '../ui.js';
 import { projects } from '../db.js';
 import { homeHeader } from './home.js';
+import { currentSpace } from '../space.js';
 
 const byRecent = (a, b) => b.updatedAt - a.updatedAt;
 
@@ -15,11 +16,12 @@ export async function createProjectDialog() {
       { label: 'Crear', value: true, class: 'btn-red', primary: true, validate: () => !!name.value.trim() || (name.focus(), false) },
     ],
   });
-  return ok ? projects.put({ name: name.value }) : null;
+  return ok ? projects.put({ name: name.value, bandId: currentSpace() }) : null;
 }
 
 export default async function projectList(root) {
-  let all = (await projects.all()).sort(byRecent);
+  const load = async () => (await projects.inSpace(currentSpace())).sort(byRecent);
+  let all = await load();
   const list = h('div', { class: 'project-grid' });
   const count = h('span', { class: 'count' });
 
@@ -54,9 +56,11 @@ export default async function projectList(root) {
       active: 'projects',
       subtitle: count,
       action: h('button', { type: 'button', class: 'btn btn-red', onclick: create }, icon('plus'), h('span', { class: 'hide-sm' }, 'Nuevo proyecto')),
-      onImported: async () => { all = (await projects.all()).sort(byRecent); render(); },
+      onImported: async () => { all = await load(); render(); },
+      onSpaceChange: () => window.dispatchEvent(new CustomEvent('mi-atril:rerender')),
     }),
     h('div', { class: 'container' }, list),
   );
   render();
+  return { refreshOnRemote: true };
 }

@@ -1,5 +1,7 @@
 import { h, icon, iconButton, toast, showDialog, confirmDialog, avatar, normalizeSearch } from '../ui.js';
-import { projects, songs, exportProject, MUSICIAN_COLORS } from '../db.js';
+import { projects, songs, exportProject, moveProjectToBand, MUSICIAN_COLORS } from '../db.js';
+import { bandName, pickBand } from '../space.js';
+import { cachedBands } from '../api.js';
 import { shareJson, fileName } from '../files.js';
 import { byTitle } from './library.js';
 
@@ -77,8 +79,9 @@ async function pickSongsDialog(allSongs, exclude) {
 export default async function projectView(root, { projectId }) {
   let project = await projects.get(projectId);
   if (!project) { toast('Ese proyecto no existe.'); location.replace('#/proyectos'); return; }
-  const allSongs = (await songs.all()).sort(byTitle);
-  const songById = new Map(allSongs.map((s) => [s.id, s]));
+  // Un proyecto de banda solo puede tener temas de esa banda; uno personal, temas personales.
+  let allSongs = (await songs.inSpace(project.bandId)).sort(byTitle);
+  let songById = new Map(allSongs.map((s) => [s.id, s]));
 
   const save = async (changes) => { project = await projects.put({ ...project, ...changes }); render(); };
 
@@ -131,8 +134,20 @@ export default async function projectView(root, { projectId }) {
       toast(err.message);
     }
   }
+  async function moveToBand() {
+    const bandId = await pickBand('El proyecto, con sus temas, audios y marcas,');
+    if (!bandId) return;
+    project = await moveProjectToBand(project.id, bandId);
+    allSongs = (await songs.inSpace(project.bandId)).sort(byTitle);
+    songById = new Map(allSongs.map((s) => [s.id, s]));
+    toast(`“${project.name}” ahora es de ${bandName(bandId)}.`);
+    window.dispatchEvent(new CustomEvent('mi-atril:rerender'));
+  }
   async function remove() {
-    if (!(await confirmDialog(`¿Borrar el proyecto “${project.name}” y sus anotaciones? Los temas siguen en tu biblioteca.`, { ok: 'Borrar proyecto', danger: true }))) return;
+    const msg = project.bandId
+      ? `¿Borrar el proyecto “${project.name}” y sus anotaciones para toda la banda ${bandName(project.bandId)}? Los temas siguen en la banda.`
+      : `¿Borrar el proyecto “${project.name}” y sus anotaciones? Los temas siguen en tu biblioteca.`;
+    if (!(await confirmDialog(msg, { ok: 'Borrar proyecto', danger: true }))) return;
     await projects.delete(project.id);
     toast('Proyecto borrado.');
     location.hash = '#/proyectos';
@@ -172,6 +187,9 @@ export default async function projectView(root, { projectId }) {
       h('a', { class: 'icon-btn', href: '#/proyectos', 'aria-label': 'Volver a proyectos', title: 'Volver' }, icon('back')),
       nameInput,
       h('div', { class: 'topbar-actions' },
+        project.bandId
+          ? h('span', { class: 'space-badge is-band hide-sm' }, icon('users', 16), bandName(project.bandId))
+          : cachedBands().length > 0 && h('button', { type: 'button', class: 'btn btn-ghost btn-sm hide-sm', onclick: moveToBand }, icon('users', 16), 'Pasar a banda'),
         iconButton('trash', 'Borrar proyecto', remove, 'icon-btn-danger'),
         iconButton('share', 'Compartir proyecto con los músicos', share),
         playBtn)),
@@ -188,4 +206,5 @@ export default async function projectView(root, { projectId }) {
         setlistEl)),
   );
   render();
+  return { refreshOnRemote: true };
 }

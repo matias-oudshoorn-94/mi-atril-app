@@ -1,0 +1,10 @@
+# API de Mi Atril (Apache / LiteSpeed de Hostinger)
+Options -Indexes
+RewriteEngine On
+
+# Nunca servir el código interno, el esquema ni la plantilla de configuración.
+RewriteRule ^(lib/|schema\.sql|config\.sample\.php) - [F,L]
+
+# Todo lo demás va al enrutador.
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.php [QSA,L]

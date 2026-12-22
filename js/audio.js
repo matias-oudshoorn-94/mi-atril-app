@@ -1,6 +1,6 @@
 // Grabar y reproducir audios cortos (un coro, un solo…) con el micrófono.
 // Safari graba en AAC (audio/mp4); Chrome en Opus (audio/webm).
-import { h, icon, showDialog } from './ui.js';
+import { h, icon, showDialog, toast } from './ui.js';
 
 export const canRecord = () => !!(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
 
@@ -114,6 +114,7 @@ export function stopPlayback() {
 export function togglePlayback(clip, onState) {
   if (current?.id === clip.id) { stopPlayback(); return; }
   stopPlayback();
+  if (!clip.blob) { toast('Este audio todavía se está descargando de la banda.'); return; }
   const url = URL.createObjectURL(clip.blob);
   const audio = new Audio(url);
   current = { audio, url, id: clip.id, onState };
@@ -133,6 +134,7 @@ export function playButton(clip, { compact = false } = {}) {
     btn.setAttribute('aria-label', `${playing ? 'Pausar' : 'Reproducir'} ${clip.label}`);
   };
   paint(isPlaying(clip.id));
+  if (!clip.blob) btn.classList.add('is-pending');
   btn.addEventListener('click', (e) => { e.stopPropagation(); togglePlayback(clip, paint); });
   return btn;
 }

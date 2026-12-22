@@ -2,7 +2,7 @@
 // Estrategia "stale-while-revalidate": responde al instante desde caché y
 // actualiza en segundo plano. Después de un deploy, la versión nueva se ve
 // en la siguiente apertura. Subí CACHE si cambia la lista de PRECACHE.
-const CACHE = 'mi-atril-v5';
+const CACHE = 'mi-atril-v6';
 
 const PRECACHE = [
   './',
@@ -19,12 +19,17 @@ const PRECACHE = [
   'js/parts.js',
   'js/audio.js',
   'js/follow.js',
+  'js/merge.js',
+  'js/api.js',
+  'js/sync.js',
+  'js/space.js',
   'js/views/library.js',
   'js/views/editor.js',
   'js/views/reader.js',
   'js/views/home.js',
   'js/views/projects.js',
   'js/views/project.js',
+  'js/views/account.js',
   'assets/logo-360.webp',
   'assets/icons/favicon-64.png',
   'assets/icons/apple-touch-icon.png',
@@ -49,7 +54,10 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  const url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+  // La API (datos de la banda, audios, sesión) va siempre directo al servidor.
+  if (url.pathname.startsWith(new URL('api/', self.registration.scope).pathname)) return;
 
   event.respondWith(
     caches.open(CACHE).then(async (cache) => {

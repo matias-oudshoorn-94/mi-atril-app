@@ -59,7 +59,12 @@ export default async function reader(root, { id, projectId }) {
   let filter = project && musicianById.has(localStorage.getItem(filterKey)) ? localStorage.getItem(filterKey) : 'all';
   let who = project && musicianById.has(localStorage.getItem(whoKey)) ? localStorage.getItem(whoKey) : null;
 
-  const saved = await annotations.get(song.id, LAYER);
+  let saved = await annotations.get(song.id, LAYER);
+  // Las marcas de la capa del proyecto son de la banda si el proyecto lo es; la personal nunca se comparte.
+  const layerBand = project ? project.bandId ?? null : null;
+  // Todo lo que se vio en pantalla: si desaparece, se borró acá y hay que avisarle a la banda.
+  const seenStrokes = new Set((saved.strokes || []).map((s) => s.id));
+  const seenParts = new Set((saved.parts || []).map((p) => p.id));
 
   const view = { fontSize: null, columns: 1, transpose: 0, scrollSpeed: 6, ...song.view };
   const songClips = await clips.forSong(song.id);
@@ -86,13 +91,30 @@ export default async function reader(root, { id, projectId }) {
   // ── Tinta ──
   let currentSize = 18;
   // Trazos y partes se guardan juntos en el mismo registro de la capa.
-  const writeAnnotations = () => annotations.put({ songId: song.id, layer: LAYER, strokes: ink.strokes, parts });
-  const saveInk = debounce(() => writeAnnotations().catch(() => toast('No se pudieron guardar las anotaciones.')), 500);
+  const writeAnnotations = () => {
+    const strokes = ink.strokes;
+    for (const s of strokes) seenStrokes.add(s.id);
+    for (const p of parts) seenParts.add(p.id);
+    const liveS = new Set(strokes.map((s) => s.id));
+    const liveP = new Set(parts.map((p) => p.id));
+    return annotations.put({
+      songId: song.id, layer: LAYER, bandId: layerBand, strokes, parts,
+      deletedStrokes: [...(saved.deletedStrokes || []), ...[...seenStrokes].filter((x) => !liveS.has(x))],
+      deletedParts: [...(saved.deletedParts || []), ...[...seenParts].filter((x) => !liveP.has(x))],
+    }).then((rec) => { if (rec) saved = rec; return rec; });
+  };
+  let editSeq = 0;
+  const saveInk = debounce(() => {
+    const seq = ++editSeq;
+    writeAnnotations()
+      .then(() => { if (seq === editSeq) inkDirty = false; })
+      .catch(() => toast('No se pudieron guardar las anotaciones.'));
+  }, 500);
   let inkDirty = false;
   const ink = createInkLayer(surface, {
     getEm: () => currentSize,
     getLines: () => lines,
-    onChange: () => { inkDirty = true; saveInk(); updateHistoryButtons(); drawParts(); },
+    onChange: () => { inkDirty = true; editSeq++; saveInk(); updateHistoryButtons(); drawParts(); },
     onSelectLines: (range) => selectLines(range),
     styleFor: (stroke) => {
       const m = stroke.who && musicianById.get(stroke.who);
@@ -338,6 +360,7 @@ export default async function reader(root, { id, projectId }) {
   }
   function savePartsNow() {
     inkDirty = true;
+    editSeq++;
     saveInk();
     drawParts();
   }
@@ -345,7 +368,7 @@ export default async function reader(root, { id, projectId }) {
     const { from, to } = partRange(part);
     const result = await partDialog({ musicians, part, preview: previewOf(from, to) });
     if (result === 'delete') parts = parts.filter((p) => p.id !== part.id);
-    else if (result) parts = parts.map((p) => (p.id === part.id ? { ...p, ...result } : p));
+    else if (result) parts = parts.map((p) => (p.id === part.id ? { ...p, ...result, updatedAt: Date.now() } : p));
     else return;
     savePartsNow();
   }
@@ -362,7 +385,7 @@ export default async function reader(root, { id, projectId }) {
     const initialWho = who ? [who] : filter !== 'all' ? [filter] : [];
     const result = await partDialog({ musicians, preview: previewOf(from, to), initialWho });
     if (!result || result === 'delete') return;
-    parts = [...parts, { id: crypto.randomUUID(), from, to, fromText: lines[from] ?? '', toText: lines[to] ?? '', ...result }];
+    parts = [...parts, { id: crypto.randomUUID(), from, to, fromText: lines[from] ?? '', toText: lines[to] ?? '', ...result, updatedAt: Date.now() }];
     savePartsNow();
     toast(`${result.label} asignado.`);
   }
@@ -391,9 +414,14 @@ export default async function reader(root, { id, projectId }) {
   }
 
   let saveTimer;
+  // La vista (tamaño, columnas, tono) es de este dispositivo: no se sincroniza.
+  // Se relee el tema por si llegó una versión nueva de la banda mientras tanto.
+  const saveView = () => songs.get(song.id)
+    .then((cur) => cur && songs.put({ ...cur, view: { ...view } }, { local: true }))
+    .catch(() => {});
   function persist() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => { saveTimer = null; songs.put({ ...song, view: { ...view } }).catch(() => {}); }, 400);
+    saveTimer = setTimeout(() => { saveTimer = null; saveView(); }, 400);
   }
 
   // ── Desplazamiento automático: por velocidad o siguiendo la voz ──
@@ -552,7 +580,28 @@ export default async function reader(root, { id, projectId }) {
   resizeObserver.observe(body);
   showToolbar();
 
+  // ── Cambios que llegan de la banda ──
+  async function onRemote(changed) {
+    if (song.bandId && changed.has('band:' + song.bandId)) { location.replace('#/'); return null; } // me sacaron de la banda
+    if (changed.has(`song:${song.id}`)) {
+      if (!(await songs.get(song.id))) { toast('Este tema se borró en la banda.'); location.replace(project ? `#/proyecto/${project.id}` : '#/'); return null; }
+      // Se vuelve a abrir el tema con la letra nueva, salvo que esté marcando o desplazándose.
+      if (!annotating && !scrolling) return 'rerender';
+    }
+    if (changed.has(`annotation:${song.id}:${LAYER}`) && !annotating && !inkDirty) {
+      saved = await annotations.get(song.id, LAYER);
+      for (const st of saved.strokes || []) seenStrokes.add(st.id);
+      for (const p of saved.parts || []) seenParts.add(p.id);
+      parts = saved.parts || [];
+      ink.setStrokes(saved.strokes || []);
+      updateHistoryButtons();
+      drawParts();
+    }
+    return null;
+  }
+
   return {
+    onRemote,
     cleanup() {
       clearTimeout(hideTimer);
       resizeObserver.disconnect();
@@ -565,7 +614,7 @@ export default async function reader(root, { id, projectId }) {
       stopPlayback();
       wakeLock?.release().catch(() => {});
       document.body.classList.remove('is-reading');
-      if (saveTimer) { clearTimeout(saveTimer); songs.put({ ...song, view: { ...view } }).catch(() => {}); }
+      if (saveTimer) { clearTimeout(saveTimer); saveView(); }
       if (inkDirty) writeAnnotations().catch(() => {});
     },
   };

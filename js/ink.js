@@ -195,7 +195,13 @@ export function createInkLayer(surface, { getEm, getLines, onChange, styleFor = 
       const ids = new Set(remove.map((s) => s.id));
       strokes = strokes.filter((s) => !ids.has(s.id));
     }
-    if (add.length) strokes = strokes.concat(add);
+    if (add.length) {
+      // Un trazo que vuelve (deshacer un borrado) entra con id nuevo: el viejo
+      // ya quedó como borrado para la banda y no debe "revivir" en otros equipos.
+      const fresh = add.map((s) => ({ ...s, id: crypto.randomUUID() }));
+      if (direction === 'do') op.add = fresh; else op.remove = fresh;
+      strokes = strokes.concat(fresh);
+    }
   }
   function commit(op) {
     if (!op.add.length && !op.remove.length) return;

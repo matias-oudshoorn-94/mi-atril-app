@@ -8,8 +8,13 @@ funciona también en iPhone y en la compu.
 
 - **PWA sin compilación**: HTML + CSS + JavaScript nativo (módulos ES). No hay `npm install`,
   ni bundler, ni build. Lo que está en el repo es exactamente lo que se publica.
-- **Datos locales**: los temas se guardan en el dispositivo (IndexedDB). No hay servidor
-  ni cuentas. Desde la pantalla principal se descarga o importa un respaldo `.json`.
+- **Datos locales primero**: todo se guarda en el dispositivo (IndexedDB) y funciona sin
+  conexión. Desde la pantalla principal se descarga o importa un respaldo `.json`.
+- **Bandas (opcional)**: con una cuenta (código por mail, sin contraseñas) se crea una banda
+  y se invita a los músicos con un link. Los temas, proyectos, partes, marcas del proyecto y
+  audios de la banda se sincronizan con una API PHP + MySQL en el mismo hosting. Las marcas
+  de los músicos se fusionan (no se pisan); en lo demás gana la última edición. El espacio
+  "Personal" y las marcas personales nunca salen del dispositivo.
 - **Offline**: un service worker cachea la app; se puede tocar sin wifi.
 - **Seguridad**: Content-Security-Policy estricta (solo recursos propios), sin scripts de
   terceros, fuentes servidas localmente y el texto del usuario se inserta siempre como texto.
@@ -26,26 +31,66 @@ js/ink.js              anotaciones con Apple Pencil (lapicera, resaltador, borra
 js/parts.js            partes asignadas (coro, solo…) dibujadas al margen
 js/audio.js            grabar y reproducir audios por parte
 js/follow.js           "seguir mi voz": reconocimiento de voz → línea de la letra
-js/db.js               almacenamiento local (temas, anotaciones, proyectos) y respaldos
+js/db.js               almacenamiento local, cola de cambios para sincronizar y respaldos
+js/merge.js            fusión de anotaciones (igual que la del servidor)
+js/api.js              cliente de la API y sesión
+js/sync.js             sincronización con las bandas (sube la cola, baja lo nuevo)
+js/space.js            espacio de trabajo actual: Personal o una banda
 js/files.js            compartir (AirDrop, WhatsApp…) e importar archivos
 js/ui.js               helpers de interfaz
-js/views/              pantallas: temas, proyectos, proyecto, editor y lectura
+js/views/              pantallas: temas, proyectos, proyecto, editor, lectura, cuenta y banda
 assets/                logo, íconos y fuentes (Lobster, Roboto Slab, Courier Prime)
+api/                   API PHP 8.1+ (sin dependencias): cuentas, bandas, sincronización, audios
+api/schema.sql         tablas MySQL/MariaDB (se crean solas en el primer pedido)
+api/config.sample.php  modelo de configuración (la real vive FUERA de public_html)
+.htaccess              HTTPS, cabeceras de seguridad y bloqueo de archivos internos
+dev/router.php         servidor local que imita el hosting
 ```
 
 ## Probar en la compu
 
+Sin bandas alcanza con archivos estáticos:
+
 ```sh
-python3 -m http.server 8000
-# abrir http://localhost:8000
+python3 -m http.server 8000      # abrir http://localhost:8000
 ```
 
-## Publicar (GitHub Pages)
+Con bandas hace falta PHP 8.1+ (con pdo_mysql) y una base MySQL/MariaDB:
 
-1. En GitHub: **Settings → Pages → Build and deployment → Deploy from a branch**,
-   rama `main`, carpeta `/ (root)`.
-2. Queda publicada en `https://matias-oudshoorn-94.github.io/mi-atril-app/`.
-   Cada `git push` a `main` actualiza la app en un par de minutos.
+```sh
+docker run -d --name miatril-db -p 127.0.0.1:3306:3306 \
+  -e MARIADB_DATABASE=miatril -e MARIADB_USER=miatril -e MARIADB_PASSWORD=devpass \
+  -e MARIADB_RANDOM_ROOT_PASSWORD=1 mariadb:10.11
+cp api/config.sample.php /tmp/mi-atril-config.php    # completar; poner 'mail_debug_log' => true
+MIATRIL_CONFIG=/tmp/mi-atril-config.php php -S 127.0.0.1:8080 dev/router.php
+```
+
+Con `mail_debug_log` los códigos de ingreso no se mandan: quedan en `mail.log`, dentro de la carpeta de `storage_dir`.
+
+## Publicar en Hostinger (appmiatril.com.ar)
+
+Todo vive en el mismo dominio: la app estática y la API en `/api`. Se hace una sola vez:
+
+1. **Base de datos**: hPanel → *Bases de datos → MySQL* → crear base y usuario
+   (anotar nombre, usuario y contraseña; el host suele ser `localhost`).
+2. **Mail**: hPanel → *Correos* → crear `no-reply@appmiatril.com.ar`. Es la casilla
+   que manda los códigos de ingreso (SMTP `smtp.hostinger.com`, puerto 465).
+3. **Código**: hPanel → *Avanzado → Git* → repositorio
+   `git@github.com:matias-oudshoorn-94/mi-atril-app.git`, rama `main`, carpeta
+   `public_html` (vacía). Agregar la clave de despliegue que muestra hPanel en GitHub
+   (*Settings → Deploy keys*, solo lectura) y activar el **despliegue automático** con el
+   webhook que da hPanel (*Settings → Webhooks* en GitHub). Cada `git push` publica.
+4. **Configuración secreta**: con el *Administrador de archivos* (o SSH), copiar
+   `public_html/api/config.sample.php` a **`/home/uXXXX/domains/appmiatril.com.ar/mi-atril-config.php`**
+   (una carpeta arriba de `public_html`, así nunca se sirve ni va al repo) y completar la
+   base, el mail y un `secret` largo al azar (por ejemplo, 64 caracteres hexadecimales).
+   La API la busca ahí sola. Las contraseñas no se escriben en ningún otro lado.
+5. **SSL**: hPanel → *Seguridad → SSL* → activar el certificado gratuito. El `.htaccess`
+   ya fuerza HTTPS.
+6. **PHP**: hPanel → *Avanzado → Configuración de PHP* → versión 8.1 o más nueva.
+7. Probar `https://appmiatril.com.ar/api/health` → `{"ok":true,…}`. El primer pedido crea
+   las tablas. Los audios de las bandas se guardan en `../mi-atril-storage` (fuera de
+   `public_html`); incluirlo en los backups de hPanel junto con la base.
 
 ### Instalar en el iPad
 
@@ -71,3 +116,8 @@ datos guardados.
       guardan solos y se reproducen con ▶ en el editor y en el atril). Desplazamiento
       automático con velocidad ajustable (Enter/P desde la pedalera) y, experimental,
       "Seguir mi voz" con el reconocimiento de voz del navegador.
+- [x] **Etapa 6**: bandas. Cuenta con código por mail, crear banda, invitar por link o
+      código, roles admin/músico, espacio Personal/Banda, pasar temas y proyectos a una
+      banda, sincronización automática (también offline: se sube al volver la conexión).
+- [ ] **Etapa 7**: app nativa para la App Store (Capacitor + GitHub Actions en macOS),
+      reconocimiento de voz nativo y "Iniciar sesión con Apple".

@@ -2,11 +2,14 @@ import { h, icon, normalizeSearch } from '../ui.js';
 import { songs } from '../db.js';
 import { chordsUsed } from '../chords.js';
 import { homeHeader } from './home.js';
+import { currentSpace, bandName } from '../space.js';
 
 export const byTitle = (a, b) => a.title.localeCompare(b.title, 'es', { sensitivity: 'base' });
 
 export default async function library(root) {
-  let all = (await songs.all()).sort(byTitle);
+  const space = currentSpace();
+  const load = async () => (await songs.inSpace(space)).sort(byTitle);
+  let all = await load();
   let query = '';
 
   const list = h('div', { class: 'song-grid' });
@@ -26,8 +29,10 @@ export default async function library(root) {
     if (!noSongs) return h('p', { class: 'empty-search' }, `No encontramos temas para “${query}”.`);
     return h('div', { class: 'empty' },
       h('div', { class: 'empty-icon' }, icon('note', 48)),
-      h('h2', {}, 'Tu atril está vacío'),
-      h('p', {}, 'Buscá la letra con acordes de un tema en internet, copiala y pegala acá. Mi Atril reconoce los acordes solo.'),
+      h('h2', {}, space ? `${bandName(space)} todavía no tiene temas` : 'Tu atril está vacío'),
+      h('p', {}, space
+        ? 'Agregá un tema nuevo o pasá uno de tus temas personales a la banda desde su edición. Todos los músicos lo van a ver.'
+        : 'Buscá la letra con acordes de un tema en internet, copiala y pegala acá. Mi Atril reconoce los acordes solo.'),
       h('a', { class: 'btn btn-red btn-lg', href: '#/tema/nuevo' }, icon('plus'), 'Agregar mi primer tema'));
   }
 
@@ -43,7 +48,8 @@ export default async function library(root) {
       active: 'songs',
       subtitle: count,
       action: h('a', { class: 'btn btn-red', href: '#/tema/nuevo' }, icon('plus'), h('span', { class: 'hide-sm' }, 'Nuevo tema')),
-      onImported: async () => { all = (await songs.all()).sort(byTitle); renderList(); },
+      onImported: async () => { all = await load(); renderList(); },
+      onSpaceChange: rerender,
     }),
     h('div', { class: 'container' },
       h('label', { class: 'search' },
@@ -56,4 +62,7 @@ export default async function library(root) {
       list),
   );
   renderList();
+  return { refreshOnRemote: true };
 }
+
+const rerender = () => window.dispatchEvent(new CustomEvent('mi-atril:rerender'));

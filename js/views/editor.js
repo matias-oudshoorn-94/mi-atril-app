@@ -1,5 +1,7 @@
 import { h, icon, iconButton, toast, confirmDialog, debounce } from '../ui.js';
-import { songs, annotations, clips } from '../db.js';
+import { songs, clips, moveSongToBand } from '../db.js';
+import { currentSpace, bandName, pickBand } from '../space.js';
+import { cachedBands } from '../api.js';
 import { normalizeText, classifyLine } from '../chords.js';
 import { renderSheet } from '../sheet.js';
 import { resolveLine } from '../parts.js';
@@ -16,7 +18,7 @@ export default async function editor(root, { id } = {}) {
   const existing = id ? await songs.get(id) : null;
   if (id && !existing) { toast('Ese tema no existe.'); location.replace('#/'); return; }
 
-  const song = existing ? structuredClone(existing) : { id: crypto.randomUUID(), title: '', artist: '', key: '', content: '' };
+  const song = existing ? structuredClone(existing) : { id: crypto.randomUUID(), title: '', artist: '', key: '', content: '', bandId: currentSpace() };
   let dirty = false;
   let savedOnce = false;
   const markDirty = () => { dirty = true; };
@@ -103,6 +105,7 @@ export default async function editor(root, { id } = {}) {
       const result = await recordDialog({ label: labelFor(from, to, lines), preview: previewOf(from, to, lines) });
       if (!result) return;
       const clip = await clips.put({
+        bandId: existing || savedOnce ? song.bandId : null, // tema nuevo: el audio se comparte al guardar
         songId: song.id, from, to, fromText: lines[from] ?? '', toText: lines[to] ?? '',
         label: result.label, duration: result.duration, blob: result.blob,
       });
@@ -160,6 +163,9 @@ export default async function editor(root, { id } = {}) {
       content: normalizeText(text.value),
       updatedAt: Date.now(),
     });
+    if (!existing && !savedOnce && saved.bandId) {
+      for (const c of songClips) await clips.put({ ...c, bandId: saved.bandId, uploaded: false });
+    }
     dirty = false;
     savedOnce = true;
     toast('Tema guardado.');
@@ -167,15 +173,38 @@ export default async function editor(root, { id } = {}) {
   }
 
   async function remove() {
-    const ok = await confirmDialog(`¿Borrar “${existing.title}”? No se puede deshacer.`, { ok: 'Borrar', danger: true });
+    const msg = existing.bandId
+      ? `¿Borrar “${existing.title}” de la banda ${bandName(existing.bandId)}? Se borra para todos los músicos y no se puede deshacer.`
+      : `¿Borrar “${existing.title}”? No se puede deshacer.`;
+    const ok = await confirmDialog(msg, { ok: 'Borrar', danger: true });
     if (!ok) return;
-    await songs.delete(existing.id);
-    await annotations.deleteForSong(existing.id);
-    await clips.deleteForSong(existing.id);
+    await songs.delete(existing.id); // borra también sus marcas y audios
     dirty = false;
     toast('Tema borrado.');
     location.hash = '#/';
   }
+
+  // Dónde vive el tema: Personal o una banda (y la opción de pasarlo a una).
+  const spaceRow = h('div', { class: 'space-row' });
+  function renderSpace() {
+    const canMove = !song.bandId && cachedBands().length > 0;
+    spaceRow.replaceChildren(
+      h('span', { class: `space-badge${song.bandId ? ' is-band' : ''}` }, icon('users', 16), song.bandId ? `Banda: ${bandName(song.bandId)}` : 'Personal'),
+      canMove && existing && h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: moveToBand }, 'Pasar a una banda'),
+      canMove && !existing && h('span', { class: 'muted' }, 'Guardalo y después podés pasarlo a una banda.'));
+  }
+  async function moveToBand() {
+    if (dirty) { toast('Guardá los cambios antes de pasarlo a la banda.'); return; }
+    const bandId = await pickBand('El tema');
+    if (!bandId) return;
+    const moved = await moveSongToBand(song.id, bandId);
+    song.bandId = moved.bandId;
+    existing.bandId = moved.bandId;
+    songClips = await clips.forSong(song.id);
+    renderSpace();
+    toast(`“${song.title}” ahora es de ${bandName(bandId)}.`);
+  }
+  renderSpace();
 
   const layout = h('div', { class: 'editor-layout', dataset: { tab: 'text' } });
   const tabButton = (tab, label) => h('button', {
@@ -202,6 +231,7 @@ export default async function editor(root, { id } = {}) {
         field('Tema', title),
         field('Artista', artist),
         field('Tono', key)),
+      spaceRow,
       tabs,
       append(layout,
         h('div', { class: 'editor-pane pane-text' },
@@ -231,7 +261,7 @@ export default async function editor(root, { id } = {}) {
       window.removeEventListener('beforeunload', onBeforeUnload);
       stopPlayback();
       // Audios de un tema nuevo que nunca se guardó: no dejar huérfanos.
-      if (!existing && !savedOnce) clips.deleteForSong(song.id).catch(() => {});
+      if (!existing && !savedOnce) clips.discardForSong(song.id).catch(() => {});
     },
   };
 }
