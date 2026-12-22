@@ -4,44 +4,8 @@ import { bandName, pickBand } from '../space.js';
 import { cachedBands } from '../api.js';
 import { shareJson, fileName } from '../files.js';
 import { byTitle } from './library.js';
+import { musicianDialog } from '../musicians.js';
 
-const ROLES = ['Voz', 'Coros', 'Guitarra', 'Bajo', 'Batería', 'Teclados', 'Percusión', 'Vientos', 'Violín'];
-
-/** Alta / edición de un músico. Devuelve el músico, 'delete' o null. */
-async function musicianDialog(project, musician) {
-  const used = new Set(project.musicians.filter((m) => m !== musician).map((m) => m.color));
-  let color = musician?.color || MUSICIAN_COLORS.find((c) => !used.has(c)) || MUSICIAN_COLORS[0];
-  const name = h('input', { class: 'field-input', value: musician?.name || '', placeholder: 'Ej: Juan', maxlength: 60, autocomplete: 'off', autofocus: true });
-  const role = h('input', { class: 'field-input', value: musician?.role || '', placeholder: 'Ej: Guitarra y coros', maxlength: 60, autocomplete: 'off', list: 'roles' });
-  const swatches = h('div', { class: 'swatches swatches-lg', role: 'radiogroup', 'aria-label': 'Color' });
-  const renderSwatches = () => swatches.replaceChildren(...MUSICIAN_COLORS.map((c) => {
-    const b = h('button', {
-      type: 'button', class: 'swatch', role: 'radio', 'aria-checked': String(c === color), 'aria-label': `Color ${c}`,
-      onclick: () => { color = c; renderSwatches(); },
-    });
-    b.style.backgroundColor = c;
-    return b;
-  }));
-  renderSwatches();
-
-  const result = await showDialog({
-    title: musician ? 'Editar músico' : 'Agregar músico',
-    body: [
-      h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Nombre'), name),
-      h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'Qué toca'), role,
-        h('datalist', { id: 'roles' }, ROLES.map((r) => h('option', { value: r })))),
-      h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Color de sus marcas'), swatches),
-    ],
-    actions: [
-      musician && { label: 'Quitar', value: 'delete', class: 'btn-ghost btn-danger-text', align: 'start' },
-      { label: 'Cancelar', value: null },
-      { label: musician ? 'Guardar' : 'Agregar', value: 'ok', class: 'btn-red', primary: true, validate: () => !!name.value.trim() || (name.focus(), false) },
-    ].filter(Boolean),
-  });
-  if (result === 'delete') return 'delete';
-  if (result !== 'ok') return null;
-  return { id: musician?.id || crypto.randomUUID(), name: name.value.trim(), role: role.value.trim(), color };
-}
 
 /** Elegir temas de la biblioteca para sumar al proyecto. Devuelve ids. */
 async function pickSongsDialog(allSongs, exclude) {
@@ -96,11 +60,11 @@ export default async function projectView(root, { projectId }) {
   const playBtn = h('a', { class: 'btn btn-red' }, icon('play', 18), 'Tocar');
 
   async function addMusician() {
-    const m = await musicianDialog(project);
+    const m = await musicianDialog(project.musicians);
     if (m && m !== 'delete') await save({ musicians: [...project.musicians, m] });
   }
   async function editMusician(musician) {
-    const m = await musicianDialog(project, musician);
+    const m = await musicianDialog(project.musicians, musician);
     if (m === 'delete') {
       if (await confirmDialog(`¿Quitar a ${musician.name} del proyecto? Sus marcas quedan como generales.`, { ok: 'Quitar', danger: true })) {
         await save({ musicians: project.musicians.filter((x) => x.id !== musician.id) });

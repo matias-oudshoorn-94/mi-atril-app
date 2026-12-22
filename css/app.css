@@ -37,6 +37,8 @@
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* Sin zoom: ni doble toque ni pellizco. Solo desplazarse (el atril controla el tamaño). */
+html, body { touch-action: pan-x pan-y; }
 body {
   margin: 0;
   min-height: 100dvh;
@@ -536,7 +538,8 @@ button, input, textarea { font: inherit; color: inherit; }
 .clip-info .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .clip-empty { margin: 0; line-height: 1.5; }
 .clips-layer { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
-.clips-layer .clip-play { position: absolute; transform: translate(-100%, -15%); pointer-events: auto; }
+.clips-layer .clip-stack { position: absolute; display: flex; gap: .3rem; transform: translate(-100%, -15%); }
+.clips-layer .clip-play { pointer-events: auto; }
 
 .dialog-rec .dialog-title { color: #f08a78; }
 .rec-status { display: flex; align-items: center; gap: .8rem; }
@@ -635,3 +638,26 @@ a.space-switch { padding-right: .9rem; }
 .legal h2 { font-size: 1.05rem; letter-spacing: .06em; text-transform: uppercase; color: var(--cream-2); margin: 2rem 0 .5rem; }
 .legal a:not(.btn) { color: var(--teal-light); }
 .legal ul { padding-left: 1.2rem; }
+
+/* Audios: ✕ para borrar en el editor; mantener apretado en el atril */
+.clip-play { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.clip-chip { display: inline-flex; align-items: center; gap: .15rem; }
+.clip-del {
+  display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--paper-ink) 25%, transparent);
+  background: color-mix(in srgb, var(--paper) 85%, transparent); color: var(--red);
+}
+.clip-del:hover { background: var(--red); color: var(--paper); }
+
+/* Partes del tema en el editor */
+.part-chip {
+  display: inline-flex; align-items: center; gap: .35rem; height: 30px; padding: 0 .7rem 0 .5rem; border-radius: 999px; cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--paper-ink) 25%, transparent); background: color-mix(in srgb, var(--paper) 90%, transparent);
+  color: var(--paper-ink); font-family: var(--font-ui); font-weight: 700; font-size: 13px; white-space: nowrap;
+}
+.clip-row .part-chip { background: var(--cream); color: var(--ink); }
+.part-chip-names { font-weight: 400; }
+.part-dots { display: inline-flex; }
+.part-dots i { width: 10px; height: 10px; border-radius: 50%; margin-right: -3px; box-shadow: 0 0 0 1.5px var(--paper); }
+.sheet-body .ln.in-part { background: color-mix(in srgb, var(--part-color, var(--section)) 16%, transparent); box-shadow: inset 4px 0 0 var(--part-color, var(--section)); padding-left: .4em; }
+.parts-list-head { margin: 1rem 0 .5rem; font-size: .8rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }

@@ -95,6 +95,9 @@ export function sanitizeSong(input = {}) {
     artist: str(input.artist, 120).trim(),
     key: str(input.key, 12).trim(),
     content: str(input.content, 200_000),
+    // Quién canta o toca cada parte del tema (vale en todos los proyectos).
+    musicians: (Array.isArray(input.musicians) ? input.musicians : []).slice(0, 30).map(sanitizeMusician).filter(Boolean),
+    parts: (Array.isArray(input.parts) ? input.parts : []).slice(0, 300).map(sanitizePart).filter(Boolean),
     // Preferencias de lectura de ESTE dispositivo: no se sincronizan.
     view: {
       fontSize: view.fontSize == null ? null : clampInt(view.fontSize, 10, 64, null),

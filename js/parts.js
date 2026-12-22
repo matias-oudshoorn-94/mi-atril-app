@@ -1,4 +1,4 @@
-// Partes asignadas dentro de un proyecto: "Coro: Ana y Juan", "Solo: Juan"…
+// Partes asignadas (en la edición del tema o dentro de un proyecto): "Coro: Ana y Juan", "Solo: Juan"…
 // Se dibujan como una barra de color al margen de las líneas (con la etiqueta
 // en vertical) y un tinte suave detrás de la letra. Igual que la tinta, se anclan
 // al número y texto de línea, así siguen al texto aunque cambie el diseño.
@@ -47,7 +47,7 @@ export function renderParts(layerEl, parts, { boxes, lines, musicianById, filter
     const to = Math.max(from, resolveLine(part.to, part.toText, lines));
     const people = part.who.map((id) => musicianById.get(id)).filter(Boolean);
     const colors = people.map((m) => m.color);
-    const mine = filter === 'all' || part.who.includes(filter);
+    const mine = filter === 'all' || part.who.includes(filter) || !!part.alsoMatches?.includes(filter);
 
     // Agrupar las líneas del rango por columna (misma x).
     const columns = new Map();

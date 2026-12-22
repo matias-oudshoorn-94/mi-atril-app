@@ -68,15 +68,19 @@ export default async function reader(root, { id, projectId }) {
   const seenParts = new Set((saved.parts || []).map((p) => p.id));
 
   const view = { fontSize: null, columns: 1, transpose: 0, scrollSpeed: 6, ...song.view };
-  const songClips = await clips.forSong(song.id);
+  let songClips = await clips.forSong(song.id);
   const lines = normalizeText(song.content).split('\n');
   let theme = localStorage.getItem(THEME_KEY) || 'paper';
   let annotating = false;
   const inkPrefs = loadInkPrefs();
   if (!project && inkPrefs.tool === 'part') inkPrefs.tool = 'pen'; // "parte" solo existe en proyectos
 
-  const body = h('div', { class: `sheet-body${project ? ' has-gutter' : ''}` });
-  const partsLayer = project && h('div', { class: 'parts-layer', 'aria-hidden': 'true' });
+  // Partes del tema (de la edición): se ven en todos lados. Las del proyecto, solo en el proyecto.
+  const songParts = song.parts || [];
+  const songMusicians = song.musicians || [];
+  const hasParts = !!project || songParts.length > 0;
+  const body = h('div', { class: `sheet-body${hasParts ? ' has-gutter' : ''}` });
+  const partsLayer = hasParts && h('div', { class: 'parts-layer', 'aria-hidden': 'true' });
   const clipsLayer = songClips.length > 0 && h('div', { class: 'clips-layer' });
   const surface = h('div', { class: 'sheet-canvas' }, partsLayer, body, clipsLayer);
   let parts = saved.parts || [];
@@ -337,22 +341,46 @@ export default async function reader(root, { id, projectId }) {
   // ── Audios grabados en el editor: ▶ al lado de su parte ──
   function drawClips() {
     if (!clipsLayer) return;
-    const nodes = [];
+    // Los audios que empiezan en la misma línea van juntos, uno al lado del otro.
+    const stacks = new Map();
     for (const c of songClips) {
       const from = resolveLine(c.from, c.fromText, lines);
       const box = ink.boxes.get(from) || [...ink.boxes.values()].find((b) => b.i >= from);
       if (!box) continue;
-      const btn = playButton(c, { compact: true });
-      Object.assign(btn.style, { left: `${box.x + box.w}px`, top: `${box.y}px` });
-      nodes.push(btn);
+      let stack = stacks.get(box);
+      if (!stack) {
+        stack = h('div', { class: 'clip-stack' });
+        Object.assign(stack.style, { left: `${box.x + box.w}px`, top: `${box.y}px` });
+        stacks.set(box, stack);
+      }
+      stack.append(playButton(c, { compact: true, onLongPress: deleteClip }));
     }
-    clipsLayer.replaceChildren(...nodes);
+    clipsLayer.replaceChildren(...stacks.values());
+  }
+
+  async function deleteClip(clip) {
+    const msg = song.bandId
+      ? `¿Borrar el audio “${clip.label}”? Se borra para toda la banda.`
+      : `¿Borrar el audio “${clip.label}”?`;
+    if (!(await confirmDialog(msg, { ok: 'Borrar', danger: true }))) return;
+    stopPlayback();
+    await clips.delete(clip.id);
+    songClips = songClips.filter((c) => c.id !== clip.id);
+    drawClips();
+    toast(`Audio “${clip.label}” borrado.`);
   }
 
   // ── Partes (coros, solos…) ──
   function drawParts() {
     if (!partsLayer) return;
-    renderParts(partsLayer, parts, { boxes: ink.boxes, lines, musicianById, filter, em: currentSize });
+    // "Ver: Ana" del proyecto también destaca a Ana en las partes del tema (se compara por nombre).
+    const sameName = (a, b) => a && b && a.trim().toLowerCase() === b.trim().toLowerCase();
+    const fromSong = songParts.map((p) => ({
+      ...p,
+      alsoMatches: musicians.filter((pm) => p.who.some((id) => sameName(songMusicians.find((sm) => sm.id === id)?.name, pm.name))).map((pm) => pm.id),
+    }));
+    const allMusicians = new Map([...songMusicians.map((m) => [m.id, m]), ...musicianById]);
+    renderParts(partsLayer, [...fromSong, ...parts], { boxes: ink.boxes, lines, musicianById: allMusicians, filter, em: currentSize });
   }
   function partRange(p) {
     const from = resolveLine(p.from, p.fromText, lines);

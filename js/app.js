@@ -100,6 +100,12 @@ async function boot() {
   }
 }
 
+// Safari ignora a veces "user-scalable=no": se cortan sus gestos de pellizco.
+for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+  document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+}
+// El doble toque no hace zoom por el CSS (touch-action), sin perder toques rápidos en los botones.
+
 window.addEventListener('unhandledrejection', (e) => {
   console.error(e.reason);
   toast('Ocurrió un error inesperado.');

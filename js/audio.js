@@ -124,8 +124,10 @@ export function togglePlayback(clip, onState) {
 
 export const isPlaying = (id) => current?.id === id;
 
-/** Botón ▶/⏸ para un clip. */
-export function playButton(clip, { compact = false } = {}) {
+const LONG_PRESS_MS = 600;
+
+/** Botón ▶/⏸ para un clip. Con `onLongPress`, mantenerlo apretado llama a esa función (por ejemplo, borrar). */
+export function playButton(clip, { compact = false, onLongPress = null } = {}) {
   const btn = h('button', { type: 'button', class: `clip-play${compact ? ' is-compact' : ''}`, 'aria-label': `Reproducir ${clip.label}`, title: clip.label });
   const paint = (playing) => {
     btn.classList.toggle('is-playing', playing);
@@ -135,6 +137,22 @@ export function playButton(clip, { compact = false } = {}) {
   };
   paint(isPlaying(clip.id));
   if (!clip.blob) btn.classList.add('is-pending');
-  btn.addEventListener('click', (e) => { e.stopPropagation(); togglePlayback(clip, paint); });
+  let pressTimer = 0;
+  let longPressed = false;
+  if (onLongPress) {
+    const cancel = () => clearTimeout(pressTimer);
+    btn.addEventListener('pointerdown', () => {
+      longPressed = false;
+      pressTimer = setTimeout(() => { longPressed = true; navigator.vibrate?.(20); onLongPress(clip); }, LONG_PRESS_MS);
+    });
+    for (const t of ['pointerup', 'pointerleave', 'pointercancel']) btn.addEventListener(t, cancel);
+    btn.addEventListener('contextmenu', (e) => e.preventDefault()); // sin menú del sistema al mantener
+    btn.title = `${clip.label} · mantené apretado para borrar`;
+  }
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (longPressed) { longPressed = false; return; } // fue un "mantener", no un toque
+    togglePlayback(clip, paint);
+  });
   return btn;
 }
