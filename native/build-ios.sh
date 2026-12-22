@@ -8,7 +8,8 @@
 #   ASC_ISSUER_ID   Issuer ID de esa clave
 #   ASC_KEY_P8      contenido completo del archivo AuthKey_XXXX.p8
 # Opcionales:
-#   BUILD_NUMBER    número de build (por defecto, fecha.hora en UTC: siempre crece)
+#   APP_BUILD_NUMBER  número de build (por defecto, fecha.hora en UTC: siempre crece).
+#                     No se usa BUILD_NUMBER porque Codemagic ya la define (2, 3…).
 #   WORK_DIR        carpeta temporal (por defecto /tmp/mi-atril-ci); ahí quedan los registros
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -16,7 +17,7 @@ cd "$(dirname "$0")"
 BUNDLE_ID=ar.com.appmiatril.app
 WORK_DIR=${WORK_DIR:-/tmp/mi-atril-ci}
 # Ej. 261222.1547 (sin ceros adelante en la hora: 261223.905 a las 09:05).
-BUILD_NUMBER=${BUILD_NUMBER:-$(date -u +%y%m%d).$((10#$(date -u +%H%M)))}
+BUILD_NUMBER=${APP_BUILD_NUMBER:-$(date -u +%y%m%d).$((10#$(date -u +%H%M)))}
 mkdir -p "$WORK_DIR"
 
 missing=0
