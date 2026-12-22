@@ -6,6 +6,7 @@ import { renderSheet, fitFontSize, monoCharRatio } from '../sheet.js';
 import { createInkLayer, PEN_COLORS, HL_COLORS, PEN_SIZES } from '../ink.js';
 import { playButton, stopPlayback } from '../audio.js';
 import { voiceSupported, createMatcher, createListener } from '../follow.js';
+import { isNative } from '../env.js';
 
 const THEME_KEY = 'mi-atril:theme';
 const INK_PREFS_KEY = 'mi-atril:ink';
@@ -128,7 +129,11 @@ export default async function reader(root, { id, projectId }) {
   // ── Barra superior (se oculta sola para no tapar la letra) ──
   const columnsBtn = iconButton('columns', 'Columnas', () => { view.columns = view.columns === 1 ? 2 : 1; persist(); layout(); });
   const themeBtn = iconButton('moon', 'Tema claro u oscuro', () => { theme = theme === 'paper' ? 'stage' : 'paper'; localStorage.setItem(THEME_KEY, theme); applyTheme(); });
-  const canFullscreen = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+  // En la app nativa ya se ve a pantalla completa, y pedírselo a la vista web de iOS
+  // puede cerrar la app: el botón solo aparece en el navegador, si lo soporta.
+  const canFullscreen = !isNative()
+    && (document.fullscreenEnabled || document.webkitFullscreenEnabled)
+    && !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
 
   const filterSelect = project && musicians.length > 0 && h('select', {
     class: 'filter-select', 'aria-label': 'Ver marcas de',
@@ -409,8 +414,14 @@ export default async function reader(root, { id, projectId }) {
   }
   function toggleFullscreen() {
     const el = document.documentElement;
-    if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
-    else (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
+    try {
+      const r = document.fullscreenElement || document.webkitFullscreenElement
+        ? (document.exitFullscreen || document.webkitExitFullscreen).call(document)
+        : (el.requestFullscreen || el.webkitRequestFullscreen).call(el);
+      r?.catch?.(() => toast('Este navegador no permite pantalla completa.'));
+    } catch {
+      toast('Este navegador no permite pantalla completa.');
+    }
   }
 
   let saveTimer;
