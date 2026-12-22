@@ -85,8 +85,9 @@ function distToSegment(px, py, [ax, ay], [bx, by]) {
  * @param opts.getLines   () => líneas del texto normalizado (para re-anclar por texto)
  * @param opts.onChange   (strokes) => void, se llama tras cada cambio para guardar
  * @param opts.styleFor   (stroke) => { visible, color }: filtra por músico y aplica su color
+ * @param opts.onSelectLines  ({ from, to, tap }) => void: herramienta "parte" (elegir líneas)
  */
-export function createInkLayer(surface, { getEm, getLines, onChange, styleFor = (s) => ({ visible: true, color: s.color }) }) {
+export function createInkLayer(surface, { getEm, getLines, onChange, styleFor = (s) => ({ visible: true, color: s.color }), onSelectLines = () => {} }) {
   const layer = document.createElement('div');
   layer.className = 'ink-layer';
   // El resaltador va DEBAJO del texto (como en papel); la lapicera, encima.
@@ -208,6 +209,7 @@ export function createInkLayer(surface, { getEm, getLines, onChange, styleFor = 
 
   // ── Entrada (Pointer Events) ──
   let drawing = null; // { pointerId, stroke, box, em, pts(px) }
+  let selecting = null; // herramienta "parte": { pointerId, start, end, touch, x0, y0 }
   let erasing = null; // { pointerId, removed: [] }
   let frame = 0;
 
@@ -243,8 +245,31 @@ export function createInkLayer(surface, { getEm, getLines, onChange, styleFor = 
     live.replaceChildren(strokeNode(stroke, pts, em, styleFor(stroke).color));
   }
 
+  function drawSelection() {
+    if (!selecting) { live.replaceChildren(); return; }
+    const lo = Math.min(selecting.start.i, selecting.end.i);
+    const hi = Math.max(selecting.start.i, selecting.end.i);
+    const rects = [];
+    for (const b of boxes.values()) {
+      if (b.i < lo || b.i > hi) continue;
+      rects.push(svgEl('rect', { class: 'ink-select', x: f(b.x - 4), y: f(b.y), width: f(b.w + 8), height: f(b.h) }));
+    }
+    live.replaceChildren(...rects);
+  }
+
   layer.addEventListener('pointerdown', (e) => {
-    if (!accepts(e) || drawing || erasing) return;
+    // Herramienta "parte": tocar una línea (también con el dedo) o arrastrar sobre varias.
+    if (enabled && tool === 'part' && !selecting && (e.pointerType !== 'mouse' || e.button === 0)) {
+      measure();
+      const [x, y] = local(e);
+      const box = nearestBox(x, y);
+      if (!box) return;
+      const touch = e.pointerType === 'touch' && !fingerDraws; // el dedo sigue pudiendo scrollear
+      selecting = { pointerId: e.pointerId, start: box, end: box, touch, x0: e.clientX, y0: e.clientY };
+      if (!touch) { e.preventDefault(); layer.setPointerCapture(e.pointerId); drawSelection(); }
+      return;
+    }
+    if (!accepts(e) || drawing || erasing || tool === 'part') return;
     measure();
     if (!boxes.size) return;
     e.preventDefault();
@@ -278,6 +303,13 @@ export function createInkLayer(surface, { getEm, getLines, onChange, styleFor = 
   });
 
   layer.addEventListener('pointermove', (e) => {
+    if (selecting && e.pointerId === selecting.pointerId) {
+      if (selecting.touch) return;
+      e.preventDefault();
+      const box = nearestBox(...local(e));
+      if (box && box !== selecting.end) { selecting.end = box; drawSelection(); }
+      return;
+    }
     if (erasing && e.pointerId === erasing.pointerId) {
       for (const ev of e.getCoalescedEvents?.() ?? [e]) eraseAt(...local(ev));
       return;
@@ -294,6 +326,17 @@ export function createInkLayer(surface, { getEm, getLines, onChange, styleFor = 
   });
 
   function finish(e) {
+    if (selecting && e.pointerId === selecting.pointerId) {
+      const sel = selecting;
+      selecting = null;
+      drawSelection();
+      if (e.type === 'pointercancel') return; // el dedo scrolleó
+      if (sel.touch && Math.hypot(e.clientX - sel.x0, e.clientY - sel.y0) > 12) return;
+      const from = Math.min(sel.start.i, sel.end.i);
+      const to = Math.max(sel.start.i, sel.end.i);
+      onSelectLines({ from, to, tap: sel.start === sel.end });
+      return;
+    }
     if (erasing && e.pointerId === erasing.pointerId) {
       const { removed } = erasing;
       erasing = null;
@@ -337,6 +380,8 @@ export function createInkLayer(surface, { getEm, getLines, onChange, styleFor = 
 
   return {
     render,
+    /** Cajas de las líneas medidas en el último render (índice → caja en px). */
+    get boxes() { return boxes; },
     setStrokes(list) { strokes = list.slice(); undoStack = []; redoStack = []; render(); },
     get strokes() { return strokes; },
     setEnabled(on) { enabled = on; layer.classList.toggle('is-active', on); },

@@ -89,6 +89,23 @@ function sanitizeStroke(s) {
   };
 }
 
+/** Parte asignada: rango de líneas, etiqueta ("Coro", "Solo"…) y músicos. */
+function sanitizePart(p) {
+  if (!p) return null;
+  const from = clampInt(p.from, 0, 100_000, null);
+  const to = clampInt(p.to, 0, 100_000, null);
+  if (from == null || to == null) return null;
+  return {
+    id: str(p.id, 64) || crypto.randomUUID(),
+    from: Math.min(from, to),
+    to: Math.max(from, to),
+    fromText: str(p.fromText, 1000),
+    toText: str(p.toText, 1000),
+    label: str(p.label, 40).trim() || 'Parte',
+    who: [...new Set((Array.isArray(p.who) ? p.who : []).map((w) => str(w, 64)).filter(Boolean))].slice(0, 30),
+  };
+}
+
 /** Valida un juego de anotaciones de un tema en una capa. */
 export function sanitizeAnnotations(input = {}) {
   const songId = isId(input.songId) ? input.songId : null;
@@ -99,13 +116,14 @@ export function sanitizeAnnotations(input = {}) {
     songId,
     layer,
     strokes: (Array.isArray(input.strokes) ? input.strokes : []).slice(0, 2000).map(sanitizeStroke).filter(Boolean),
+    parts: (Array.isArray(input.parts) ? input.parts : []).slice(0, 300).map(sanitizePart).filter(Boolean),
     updatedAt: Number.isFinite(input.updatedAt) ? input.updatedAt : Date.now(),
   };
 }
 
 export const annotations = {
   get: async (songId, layer = 'personal') =>
-    (await run('annotations', 'readonly', (s) => s.get(`${songId}:${layer}`))) || { songId, layer, strokes: [] },
+    (await run('annotations', 'readonly', (s) => s.get(`${songId}:${layer}`))) || { songId, layer, strokes: [], parts: [] },
   put: async (data) => {
     const clean = sanitizeAnnotations({ ...data, updatedAt: Date.now() });
     if (clean) await run('annotations', 'readwrite', (s) => s.put(clean));

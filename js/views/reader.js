@@ -1,6 +1,7 @@
 import { h, icon, iconButton, toast, confirmDialog, debounce, avatar } from '../ui.js';
 import { songs, annotations, projects } from '../db.js';
-import { transposeChord, isChord, longestLine, normalizeText } from '../chords.js';
+import { transposeChord, isChord, longestLine, normalizeText, classifyLine } from '../chords.js';
+import { renderParts, partDialog, resolveLine, expandRange, stanzaRange } from '../parts.js';
 import { renderSheet, fitFontSize, monoCharRatio } from '../sheet.js';
 import { createInkLayer, PEN_COLORS, HL_COLORS, PEN_SIZES } from '../ink.js';
 
@@ -25,7 +26,7 @@ function loadInkPrefs() {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(INK_PREFS_KEY)) || {}; } catch { /* prefs corruptas */ }
   return {
-    tool: ['pen', 'hl', 'eraser'].includes(saved.tool) ? saved.tool : 'pen',
+    tool: ['pen', 'hl', 'eraser', 'part'].includes(saved.tool) ? saved.tool : 'pen',
     penColor: PEN_COLORS.includes(saved.penColor) ? saved.penColor : PEN_COLORS[0],
     hlColor: HL_COLORS.includes(saved.hlColor) ? saved.hlColor : HL_COLORS[0],
     penSize: PEN_SIZES[saved.penSize] ? saved.penSize : 'medio',
@@ -63,9 +64,12 @@ export default async function reader(root, { id, projectId }) {
   let theme = localStorage.getItem(THEME_KEY) || 'paper';
   let annotating = false;
   const inkPrefs = loadInkPrefs();
+  if (!project && inkPrefs.tool === 'part') inkPrefs.tool = 'pen'; // "parte" solo existe en proyectos
 
-  const body = h('div', { class: 'sheet-body' });
-  const surface = h('div', { class: 'sheet-canvas' }, body);
+  const body = h('div', { class: `sheet-body${project ? ' has-gutter' : ''}` });
+  const partsLayer = project && h('div', { class: 'parts-layer', 'aria-hidden': 'true' });
+  const surface = h('div', { class: 'sheet-canvas' }, partsLayer, body);
+  let parts = saved.parts || [];
   const keyLabel = h('span', { class: 'transpose-label' });
   const sizeLabel = h('span', { class: 'size-label' });
   const sheet = h('article', { class: 'sheet sheet-reader' },
@@ -77,12 +81,15 @@ export default async function reader(root, { id, projectId }) {
 
   // ── Tinta ──
   let currentSize = 18;
-  const saveInk = debounce((strokes) => annotations.put({ songId: song.id, layer: LAYER, strokes }).catch(() => toast('No se pudieron guardar las anotaciones.')), 500);
+  // Trazos y partes se guardan juntos en el mismo registro de la capa.
+  const writeAnnotations = () => annotations.put({ songId: song.id, layer: LAYER, strokes: ink.strokes, parts });
+  const saveInk = debounce(() => writeAnnotations().catch(() => toast('No se pudieron guardar las anotaciones.')), 500);
   let inkDirty = false;
   const ink = createInkLayer(surface, {
     getEm: () => currentSize,
     getLines: () => lines,
-    onChange: (strokes) => { inkDirty = true; saveInk(strokes); updateHistoryButtons(); },
+    onChange: () => { inkDirty = true; saveInk(); updateHistoryButtons(); drawParts(); },
+    onSelectLines: (range) => selectLines(range),
     styleFor: (stroke) => {
       const m = stroke.who && musicianById.get(stroke.who);
       // Las marcas generales (sin músico) se ven siempre; las de otro músico se ocultan al filtrar.
@@ -103,6 +110,7 @@ export default async function reader(root, { id, projectId }) {
       filter = filterSelect.value;
       localStorage.setItem(filterKey, filter);
       ink.render();
+      drawParts();
     },
   },
   h('option', { value: 'all' }, 'Ver: todos'),
@@ -166,7 +174,8 @@ export default async function reader(root, { id, projectId }) {
     h('div', { class: 'palette-group' },
       toolBtn('pen', 'draw', 'Lapicera'),
       toolBtn('hl', 'highlighter', 'Resaltador'),
-      toolBtn('eraser', 'eraser', 'Borrador')),
+      toolBtn('eraser', 'eraser', 'Borrador'),
+      project && toolBtn('part', 'tag', 'Asignar parte (coro, solo…)')),
     whoPicker && h('div', { class: 'palette-group palette-style' }, whoPicker),
     h('div', { class: 'palette-group palette-style' }, swatches, sizes),
     h('div', { class: 'palette-group' }, undoBtn, redoBtn, fingerBtn, clearBtn),
@@ -184,7 +193,7 @@ export default async function reader(root, { id, projectId }) {
     const isHl = inkPrefs.tool === 'hl';
     const colors = isHl ? HL_COLORS : PEN_COLORS;
     const selected = isHl ? inkPrefs.hlColor : inkPrefs.penColor;
-    swatches.hidden = inkPrefs.tool === 'eraser' || !!who;
+    swatches.hidden = inkPrefs.tool === 'eraser' || inkPrefs.tool === 'part' || !!who;
     sizes.hidden = inkPrefs.tool !== 'pen';
     if (whoPicker) {
       const option = (m) => h('button', {
@@ -198,7 +207,7 @@ export default async function reader(root, { id, projectId }) {
         },
       }, m ? avatar(m, 'sm') : h('span', { class: 'avatar avatar-sm avatar-general' }, 'Gral'));
       whoPicker.replaceChildren(option(null), ...musicians.map(option));
-      whoPicker.parentElement.hidden = inkPrefs.tool === 'eraser';
+      whoPicker.parentElement.hidden = inkPrefs.tool === 'eraser' || inkPrefs.tool === 'part';
     }
     swatches.replaceChildren(...colors.map((c) => withColor(c, h('button', {
       type: 'button', role: 'radio', class: `swatch${c === 'ink' ? ' swatch-ink' : ''}${isHl ? ' swatch-hl' : ''}`,
@@ -289,6 +298,52 @@ export default async function reader(root, { id, projectId }) {
     body.classList.toggle('wrap', longestLine(song.content) * monoCharRatio() * currentSize > width);
     sizeLabel.textContent = view.fontSize == null ? 'Auto' : `${currentSize}`;
     ink.render();
+    drawParts();
+  }
+
+  // ── Partes (coros, solos…) ──
+  function drawParts() {
+    if (!partsLayer) return;
+    renderParts(partsLayer, parts, { boxes: ink.boxes, lines, musicianById, filter, em: currentSize });
+  }
+  function partRange(p) {
+    const from = resolveLine(p.from, p.fromText, lines);
+    return { from, to: Math.max(from, resolveLine(p.to, p.toText, lines)) };
+  }
+  function previewOf(from, to) {
+    const lyric = lines.slice(from, to + 1).filter((l) => classifyLine(l) === 'lyric').map((l) => l.trim());
+    if (!lyric.length) return null;
+    return lyric.length > 2 ? `${lyric[0]} / ${lyric[1]} …` : lyric.join(' / ');
+  }
+  function savePartsNow() {
+    inkDirty = true;
+    saveInk();
+    drawParts();
+  }
+  async function editPart(part) {
+    const { from, to } = partRange(part);
+    const result = await partDialog({ musicians, part, preview: previewOf(from, to) });
+    if (result === 'delete') parts = parts.filter((p) => p.id !== part.id);
+    else if (result) parts = parts.map((p) => (p.id === part.id ? { ...p, ...result } : p));
+    else return;
+    savePartsNow();
+  }
+  async function selectLines({ from, to, tap }) {
+    if (!musicians.length) { toast('Agregá músicos al proyecto para asignarles partes.'); return; }
+    if (tap) {
+      // Tocar una parte existente la edita; tocar otra línea elige su estrofa.
+      const hit = parts.find((p) => { const r = partRange(p); return from >= r.from && from <= r.to; });
+      if (hit) { editPart(hit); return; }
+      ({ from, to } = stanzaRange(body, from));
+    } else {
+      ({ from, to } = expandRange(body, from, to));
+    }
+    const initialWho = who ? [who] : filter !== 'all' ? [filter] : [];
+    const result = await partDialog({ musicians, preview: previewOf(from, to), initialWho });
+    if (!result || result === 'delete') return;
+    parts = [...parts, { id: crypto.randomUUID(), from, to, fromText: lines[from] ?? '', toText: lines[to] ?? '', ...result }];
+    savePartsNow();
+    toast(`${result.label} asignado.`);
   }
 
   function resize(delta) {
@@ -372,7 +427,7 @@ export default async function reader(root, { id, projectId }) {
       wakeLock?.release().catch(() => {});
       document.body.classList.remove('is-reading');
       if (saveTimer) { clearTimeout(saveTimer); songs.put({ ...song, view: { ...view } }).catch(() => {}); }
-      if (inkDirty) annotations.put({ songId: song.id, layer: LAYER, strokes: ink.strokes }).catch(() => {});
+      if (inkDirty) writeAnnotations().catch(() => {});
     },
   };
 }

@@ -479,3 +479,32 @@ button, input, textarea { font: inherit; color: inherit; }
 .who-btn { padding: 2px; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
 .who-btn[aria-checked='true'] { box-shadow: 0 0 0 2px var(--leather), 0 0 0 4px var(--cream); }
 .reader-controls a.icon-btn, .reader-controls button.icon-btn:disabled { color: var(--cream); }
+
+/* ───────── Partes (coros, solos…) ───────── */
+.sheet-body.has-gutter { padding-left: 1.85em; }
+.parts-layer { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.part-tint { position: absolute; border-radius: .35em; --tint: 13%; }
+.theme-stage .part-tint { --tint: 22%; }
+.part-tint.is-mine { --tint: 26%; }
+.theme-stage .part-tint.is-mine { --tint: 34%; }
+.part-tint.is-other { display: none; }
+.part-bar {
+  position: absolute; overflow: hidden; border-radius: .55em;
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .35), 0 1px 3px rgb(0 0 0 / .25);
+  display: flex; justify-content: center;
+}
+.part-bar.is-other { opacity: .28; }
+.part-label {
+  writing-mode: vertical-rl; transform: rotate(180deg);
+  padding: .4em 0; font-family: var(--font-ui); font-weight: 800; font-size: .64em; letter-spacing: .05em;
+  text-transform: uppercase; color: #fff; text-shadow: 0 1px 2px rgb(0 0 0 / .6); white-space: nowrap;
+}
+.part-names { font-weight: 600; text-transform: none; letter-spacing: 0; }
+.ink-select { fill: var(--teal-light); opacity: .28; }
+
+.chip-row { display: flex; flex-wrap: wrap; gap: .4rem; }
+.chip { min-height: 36px; padding: .3rem .85rem; border-radius: 999px; border: 1px solid rgb(239 220 176 / .25); background: rgb(239 220 176 / .07); font-weight: 600; cursor: pointer; }
+.chip:hover { background: rgb(239 220 176 / .14); }
+.pick-people { max-height: 34dvh; }
+.part-preview { margin: 0; padding: .6rem .9rem; border-left: 4px solid var(--teal-light); border-radius: 6px; background: rgb(239 220 176 / .06); font-family: var(--font-mono); font-size: .9rem; color: var(--cream-2); }
+.field-error { margin: .2rem 0 0; color: #f08a78; font-size: .9rem; font-weight: 600; }
