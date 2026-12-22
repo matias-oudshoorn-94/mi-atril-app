@@ -1,0 +1,11 @@
+{
+  "name": "mi-atril-ios",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Envoltorio nativo de Mi Atril para iPad/iPhone. Solo lo usa GitHub Actions.",
+  "dependencies": {
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/ios": "^9.2.0"
+  }
+}

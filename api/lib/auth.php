@@ -23,7 +23,11 @@ function auth_request(): never
     rate_limit('req-email:' . $email, 5, 3600);
     rate_limit('req-ip:' . client_ip(), 30, 3600);
 
-    $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+    // Cuenta para la revisión de Apple: código fijo, sin mail (solo si está en la config).
+    $c = config();
+    $review = !empty($c['review_email']) && strtolower((string) $c['review_email']) === $email
+        && preg_match('/^\d{6}$/', (string) ($c['review_code'] ?? ''));
+    $code = $review ? (string) $c['review_code'] : str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
     $pdo = db();
     $pdo->prepare('UPDATE login_codes SET used = 1 WHERE email = ? AND used = 0')->execute([$email]);
     $pdo->prepare('INSERT INTO login_codes (email, code_hash, expires_at, created_at) VALUES (?, ?, ?, ?)')
@@ -37,7 +41,7 @@ function auth_request(): never
         . '<p>Tu código para entrar es:</p>'
         . '<p style="font-size:36px;letter-spacing:8px;font-weight:bold;background:#0f5c55;padding:12px 20px;border-radius:12px;display:inline-block">' . $code . '</p>'
         . '<p style="color:#b9a47c">Vence en 10 minutos. Si no lo pediste, ignorá este mail.</p></div>';
-    send_mail($email, "Tu código de Mi Atril: $code", $text, $html);
+    if (!$review) send_mail($email, "Tu código de Mi Atril: $code", $text, $html);
     json_out(['ok' => true]);
 }
 
@@ -120,4 +124,30 @@ function me_update(): never
     $name = str_field(body(), 'name', 80, true);
     db()->prepare('UPDATE users SET name = ? WHERE id = ?')->execute([$name, $user['id']]);
     json_out(['user' => public_user(['id' => $user['id'], 'email' => $user['email'], 'name' => $name])]);
+}
+
+/**
+ * Borra la cuenta (Apple lo exige dentro de la app). Las bandas donde quedaba solo
+ * se borran; en las demás, si era el único admin, pasa a serlo el músico más antiguo.
+ */
+function me_delete(): never
+{
+    $user = current_user();
+    $pdo = db();
+    $q = $pdo->prepare('SELECT band_id, role FROM band_members WHERE user_id = ?');
+    $q->execute([$user['id']]);
+    foreach ($q->fetchAll() as $m) {
+        $others = $pdo->prepare('SELECT user_id, role FROM band_members WHERE band_id = ? AND user_id <> ? ORDER BY joined_at');
+        $others->execute([$m['band_id'], $user['id']]);
+        $rest = $others->fetchAll();
+        if (!$rest) { delete_band_data($m['band_id']); continue; }
+        if ($m['role'] === 'admin' && !array_filter($rest, fn ($r) => $r['role'] === 'admin')) {
+            $pdo->prepare("UPDATE band_members SET role = 'admin' WHERE band_id = ? AND user_id = ?")->execute([$m['band_id'], $rest[0]['user_id']]);
+        }
+        $pdo->prepare('DELETE FROM band_members WHERE band_id = ? AND user_id = ?')->execute([$m['band_id'], $user['id']]);
+    }
+    $pdo->prepare('DELETE FROM sessions WHERE user_id = ?')->execute([$user['id']]);
+    $pdo->prepare('DELETE FROM login_codes WHERE email = ?')->execute([$user['email']]);
+    $pdo->prepare('DELETE FROM users WHERE id = ?')->execute([$user['id']]);
+    json_out(['ok' => true]);
 }

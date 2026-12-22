@@ -1,0 +1,12 @@
+{
+  "appId": "ar.com.appmiatril.app",
+  "appName": "Mi Atril",
+  "webDir": "www",
+  "backgroundColor": "#1b150f",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#1b150f",
+    "scrollEnabled": true,
+    "allowsLinkPreview": false
+  }
+}

@@ -94,7 +94,8 @@ async function boot() {
   render();
   requestPersistence();
   startSync();
-  if ('serviceWorker' in navigator) {
+  // En la app nativa los archivos ya están en el iPad: no hace falta service worker.
+  if ('serviceWorker' in navigator && !window.Capacitor?.isNativePlatform?.()) {
     navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('SW no registrado', err));
   }
 }

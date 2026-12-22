@@ -13,6 +13,18 @@ header('Referrer-Policy: no-referrer');
 header('Cache-Control: no-store');
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+
+// La app de iPad (Capacitor) corre en capacitor://localhost: solo ese origen extra puede
+// usar la API. La sesión va en el header X-Auth-Token (sin cookies), así que no hay CSRF.
+$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+if ($origin === 'capacitor://localhost') {
+    header('Access-Control-Allow-Origin: ' . $origin);
+    header('Access-Control-Allow-Headers: Content-Type, X-Auth-Token');
+    header('Access-Control-Allow-Methods: GET, POST, DELETE');
+    header('Access-Control-Max-Age: 86400');
+    header('Vary: Origin');
+}
+if ($method === 'OPTIONS') { http_response_code(204); exit; }
 // Ruta relativa a /api/ — funciona con .htaccess (/api/bands/…) o sin él (/api/index.php?r=bands/…).
 $path = $_GET['r'] ?? (string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 $path = trim(preg_replace('#^.*?/api/(index\.php/?)?#', '', $path), '/');
@@ -25,6 +37,7 @@ $routes = [
     ['POST', 'auth/logout', 'auth_logout'],
     ['GET', 'me', 'me_get'],
     ['POST', 'me', 'me_update'],
+    ['DELETE', 'me', 'me_delete'],
     ['GET', 'bands', 'bands_list'],
     ['POST', 'bands', 'bands_create'],
     ['POST', 'bands/join', 'bands_join'],

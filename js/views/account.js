@@ -1,11 +1,11 @@
 // Cuenta (entrar con un código por mail), bandas y sus músicos.
 import { h, icon, iconButton, toast, showDialog, confirmDialog, avatar } from '../ui.js';
-import { api, ApiError, currentUser, isLoggedIn, requestCode, verifyCode, logout, updateName, refreshBands, cachedBands, cacheBand, uncacheBand } from '../api.js';
+import { siteUrl } from '../env.js';
+import { api, ApiError, currentUser, isLoggedIn, requestCode, verifyCode, logout, deleteAccount, updateName, refreshBands, cachedBands, cacheBand, uncacheBand } from '../api.js';
 import { purgeBand, outbox } from '../db.js';
 import { setSpace, currentSpace } from '../space.js';
 import { bandsChanged, syncNow, syncState } from '../sync.js';
 
-const SITE = new URL('./', document.baseURI).href.replace(/#.*$/, ''); // el dominio donde está publicada la app
 const PENDING_JOIN_KEY = 'mi-atril:join';
 const CODE_RE = /^[A-HJ-NP-Z2-9]{8}$/;
 const COLORS = ['#e63946', '#2a9d8f', '#e9b949', '#3a86ff', '#9b5de5', '#f4845f', '#06d6a0', '#ef476f'];
@@ -54,7 +54,7 @@ export async function loginDialog() {
     const ok = await showDialog({
       title: 'Revisá tu mail',
       body: [
-        h('p', { class: 'dialog-msg' }, `Mandamos un código de 6 dígitos a ${address}. Vence en 15 minutos. Si no llega, mirá en spam.`),
+        h('p', { class: 'dialog-msg' }, `Mandamos un código de 6 dígitos a ${address}. Vence en 10 minutos. Si no llega, mirá en spam.`),
         field('Código', code),
       ],
       actions: [
@@ -181,6 +181,16 @@ export async function accountView(root) {
     toast('Saliste de tu cuenta.');
     rerender();
   }
+  async function doDelete() {
+    const ok = await confirmDialog('¿Borrar tu cuenta? Salís de todas tus bandas (las que quedan sin músicos se borran con sus temas y audios). Tus temas personales quedan en este dispositivo. No se puede deshacer.', { ok: 'Borrar mi cuenta', danger: true });
+    if (!ok) return;
+    const ids = cachedBands().map((b) => b.id);
+    try { await deleteAccount(); } catch (err) { toast(err.message); return; }
+    for (const id of ids) await purgeBand(id);
+    setSpace(null);
+    toast('Tu cuenta se borró.');
+    rerender();
+  }
 
   renderBands(cachedBands());
   refreshBands().then(renderBands).catch(() => {});
@@ -202,7 +212,10 @@ export async function accountView(root) {
         h('div', { class: 'panel-actions' },
           h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: joinDialog }, 'Unirme con un código'),
           h('button', { type: 'button', class: 'btn btn-teal btn-sm', onclick: createBand }, icon('plus', 18), 'Nueva banda'))),
-      bandsEl)));
+      bandsEl),
+    h('section', { class: 'panel danger-zone' },
+      h('a', { class: 'btn btn-ghost', href: 'privacidad.html', target: '_blank', rel: 'noopener' }, 'Privacidad'),
+      h('button', { type: 'button', class: 'btn btn-ghost btn-danger-text', onclick: doDelete }, icon('trash', 18), 'Borrar mi cuenta'))));
 
   return {
     refreshOnRemote: true,
@@ -229,7 +242,7 @@ export async function bandView(root, { bandId }) {
   const call = async (path, opts, done) => {
     try { const res = await api(path, opts); await done?.(res); } catch (err) { toast(err.message); }
   };
-  const inviteLink = (code) => `${SITE}#/unirse/${code}`;
+  const inviteLink = (code) => `${siteUrl()}#/unirse/${code}`;
 
   async function shareInvite() {
     const url = inviteLink(band.inviteCode);

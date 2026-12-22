@@ -34,4 +34,9 @@ return [
     // Solo para desarrollo: en vez de mandar el mail, escribe el código en
     // storage_dir/mail.log. Dejalo en false en el servidor.
     'mail_debug_log' => false,
+
+    // Opcional: cuenta para que Apple revise la app (no recibe mail; usa este código fijo).
+    // Ej: 'review_email' => 'revision@appmiatril.com.ar', 'review_code' => '6 números al azar'.
+    'review_email' => '',
+    'review_code' => '',
 ];

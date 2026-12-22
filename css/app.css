@@ -628,3 +628,10 @@ a.space-switch { padding-right: .9rem; }
 .field-error { margin: 0; color: #f08a78; font-size: .9rem; }
 .field-error:empty { display: none; }
 .code-input { font-family: var(--font-mono); font-size: 1.6rem; letter-spacing: .3em; text-align: center; text-transform: uppercase; }
+
+/* ───────── Páginas legales ───────── */
+.legal { max-width: 720px; padding-top: calc(2rem + var(--safe-top)); padding-bottom: 3rem; line-height: 1.65; }
+.legal h1 { font-family: var(--font-brand); font-weight: 400; font-size: 2.6rem; margin: 0 0 .25rem; }
+.legal h2 { font-size: 1.05rem; letter-spacing: .06em; text-transform: uppercase; color: var(--cream-2); margin: 2rem 0 .5rem; }
+.legal a:not(.btn) { color: var(--teal-light); }
+.legal ul { padding-left: 1.2rem; }

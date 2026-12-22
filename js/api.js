@@ -1,6 +1,8 @@
 // Cliente de la API de Mi Atril (mismo dominio, carpeta /api) y sesión del usuario.
 
-const API = new URL('api/', document.baseURI).href;
+import { apiBase } from './env.js';
+
+const API = apiBase();
 const SESSION_KEY = 'mi-atril:session';
 const BANDS_KEY = 'mi-atril:bands';
 
@@ -77,6 +79,13 @@ export async function verifyCode(email, code) {
 
 export async function logout() {
   await api('auth/logout', { method: 'POST' }).catch(() => {});
+  setSession(null);
+  cacheBands([]);
+}
+
+/** Borra la cuenta en el servidor (y sus bandas donde no queda nadie). */
+export async function deleteAccount() {
+  await api('me', { method: 'DELETE' });
   setSession(null);
   cacheBands([]);
 }
