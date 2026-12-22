@@ -188,10 +188,11 @@ export default async function editor(root, { id } = {}) {
   const spaceRow = h('div', { class: 'space-row' });
   function renderSpace() {
     const canMove = !song.bandId && cachedBands().length > 0;
-    spaceRow.replaceChildren(
+    spaceRow.replaceChildren(...[
       h('span', { class: `space-badge${song.bandId ? ' is-band' : ''}` }, icon('users', 16), song.bandId ? `Banda: ${bandName(song.bandId)}` : 'Personal'),
       canMove && existing && h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: moveToBand }, 'Pasar a una banda'),
-      canMove && !existing && h('span', { class: 'muted' }, 'Guardalo y después podés pasarlo a una banda.'));
+      canMove && !existing && h('span', { class: 'muted' }, 'Guardalo y después podés pasarlo a una banda.'),
+    ].filter(Boolean));
   }
   async function moveToBand() {
     if (dirty) { toast('Guardá los cambios antes de pasarlo a la banda.'); return; }

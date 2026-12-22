@@ -278,7 +278,7 @@ button, input, textarea { font: inherit; color: inherit; }
   transition: transform .25s ease, opacity .25s ease;
 }
 .toolbar-hidden .reader-toolbar { transform: translateY(-110%); opacity: 0; pointer-events: none; }
-.reader-toolbar-title { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reader-toolbar-title { flex: 1; min-width: 5.5rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reader-controls { display: flex; align-items: center; gap: .5rem; overflow-x: auto; scrollbar-width: none; }
 .reader-controls::-webkit-scrollbar { display: none; }
 .control-group { display: flex; align-items: center; gap: .1rem; padding: 0 .2rem; border-radius: 999px; background: rgb(239 220 176 / .08); }
