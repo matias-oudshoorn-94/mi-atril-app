@@ -139,4 +139,4 @@ El número de build sale de la fecha y hora (ej. `261222.1547`), así nunca se r
       código, roles admin/músico, espacio Personal/Banda, pasar temas y proyectos a una
       banda, sincronización automática (también offline: se sube al volver la conexión).
 - [ ] **Etapa 7**: app nativa para la App Store (Capacitor + Codemagic / GitHub Actions en macOS),
-      reconocimiento de voz nativo y "Iniciar sesión con Apple".
+      reconocimiento de voz nativo (hecho: plugin de Capacitor) y "Iniciar sesión con Apple".

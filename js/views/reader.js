@@ -534,7 +534,7 @@ export default async function reader(root, { id, projectId }) {
     lang: /^es/i.test(navigator.language) ? navigator.language : 'es-AR',
     onHeard: (text) => { const i = matcher.update(text); if (i != null) followLine(i); },
     onState: (state) => {
-      if (state === 'denied') { toast('Sin permiso para el micrófono o el reconocimiento de voz.'); paintVoice(false); }
+      if (state === 'denied') { toast('Sin permiso para el micrófono o el reconocimiento de voz. Activalo en Ajustes → Mi Atril.'); paintVoice(false); }
       if (state === 'error') { toast('El reconocimiento de voz no está disponible ahora (¿sin internet?).'); paintVoice(false); }
     },
   });
