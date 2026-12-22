@@ -1,6 +1,6 @@
 // Partes asignadas (en la edición del tema o dentro de un proyecto): "Coro: Ana y Juan", "Solo: Juan"…
-// Se dibujan como una barra de color al margen de las líneas (con la etiqueta
-// en vertical) y un tinte suave detrás de la letra. Igual que la tinta, se anclan
+// Quien canta lleva un corchete de su color al margen (con el nombre en vertical) y
+// los coros van subrayados con el color de cada músico. Igual que la tinta, se anclan
 // al número y texto de línea, así siguen al texto aunque cambie el diseño.
 import { h, showDialog, avatar } from './ui.js';
 
@@ -28,52 +28,99 @@ export function stanzaRange(body, i) {
   return lns.length ? { from: Number(lns[0].dataset.i), to: Number(lns[lns.length - 1].dataset.i) } : { from: i, to: i };
 }
 
-/** Franjas netas (barra) o degradado suave (tinte) con los colores de los músicos. */
-function stripes(colors, smooth = false) {
-  if (colors.length <= 1) return colors[0] || 'var(--section)';
-  if (smooth) return `linear-gradient(to right, ${colors.join(', ')})`;
-  const step = 100 / colors.length;
-  return `linear-gradient(to right, ${colors.map((c, k) => `${c} ${k * step}% ${(k + 1) * step}%`).join(', ')})`;
+/** Los coros se subrayan; el resto (voz, solo, dúo…) lleva un corchete al margen. */
+export const isChorus = (label) => /coro/i.test(label || '');
+
+const firstName = (m) => m.name.trim().split(/\s+/)[0];
+
+/** "CORO · Ana, Lucía" con cada nombre en el color de su músico. */
+function partText(part, people) {
+  const names = [];
+  people.forEach((m, k) => {
+    const span = h('span', { class: 'part-name' }, firstName(m));
+    span.style.color = m.color;
+    names.push(k ? ', ' : ' · ', span);
+  });
+  return [h('span', { class: 'part-kind' }, part.label), ...names];
 }
+
+const place = (el, x, y, w, ht) => {
+  Object.assign(el.style, { left: `${x}px`, top: `${y}px` });
+  if (w != null) el.style.width = `${w}px`;
+  if (ht != null) el.style.height = `${ht}px`;
+  return el;
+};
 
 /**
  * Dibuja las partes en `layerEl` (posicionado sobre la superficie de la hoja).
- * @param boxes  Map índice → caja de línea (de la capa de tinta)
+ * - Quien canta: corchete "[" del color del músico que abarca las líneas, con el nombre al costado.
+ * - Coros: subrayado de la letra del color de cada músico, con el nombre al final de la primera línea.
+ * @param boxes  Map índice → caja de línea (relativa a la superficie)
  */
 export function renderParts(layerEl, parts, { boxes, lines, musicianById, filter, em }) {
+  const root = layerEl.parentElement;
+  const base = layerEl.getBoundingClientRect();
   const nodes = [];
   for (const part of parts) {
     const from = resolveLine(part.from, part.fromText, lines);
     const to = Math.max(from, resolveLine(part.to, part.toText, lines));
     const people = part.who.map((id) => musicianById.get(id)).filter(Boolean);
-    const colors = people.map((m) => m.color);
+    const colors = people.length ? people.map((m) => m.color) : ['var(--section)'];
     const mine = filter === 'all' || part.who.includes(filter) || !!part.alsoMatches?.includes(filter);
+    const state = filter === 'all' ? '' : mine ? ' is-mine' : ' is-other';
+    const title = `${part.label}${people.length ? `: ${people.map(firstName).join(', ')}` : ''}`;
+
+    if (isChorus(part.label)) {
+      let tagged = false;
+      for (let i = from; i <= to; i++) {
+        const el = root?.querySelector(`.ln-lyric[data-i="${i}"]`);
+        if (!el || !el.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const rects = [...range.getClientRects()].filter((r) => r.width > 0);
+        for (const r of rects) {
+          colors.forEach((c, k) => {
+            const u = place(h('div', { class: `part-underline${state}` }),
+              r.left - base.left, r.bottom - base.top + k * em * 0.2, r.width, null);
+            u.style.background = c;
+            nodes.push(u);
+          });
+        }
+        if (!tagged && rects.length) {
+          const r = rects[rects.length - 1];
+          const tag = place(h('div', { class: `part-tag${state}`, title }, partText(part, people)),
+            r.right - base.left + em * 0.6, r.top - base.top + (r.height - Math.max(11, em * 0.6) * 1.8) / 2, null, null);
+          tag.style.borderColor = colors[0];
+          tag.style.fontSize = `${Math.max(11, em * 0.6)}px`;
+          nodes.push(tag);
+          tagged = true;
+        }
+      }
+      continue;
+    }
 
     // Agrupar las líneas del rango por columna (misma x).
     const columns = new Map();
     for (const b of boxes.values()) {
       if (b.i < from || b.i > to) continue;
       const key = Math.round(b.x);
-      const col = columns.get(key) || { x: b.x, w: b.w, top: Infinity, bottom: -Infinity };
+      const col = columns.get(key) || { x: b.x, top: Infinity, bottom: -Infinity };
       col.top = Math.min(col.top, b.y);
       col.bottom = Math.max(col.bottom, b.y + b.h);
       columns.set(key, col);
     }
-    let firstColumn = true;
-    for (const col of [...columns.values()].sort((a, b) => a.x - b.x)) {
-      const height = col.bottom - col.top;
-      const state = filter === 'all' ? '' : mine ? ' is-mine' : ' is-other';
-      const tint = h('div', { class: `part-tint${state}` });
-      Object.assign(tint.style, { left: `${col.x - em * 0.3}px`, top: `${col.top}px`, width: `${col.w + em * 0.3}px`, height: `${height}px` });
-      tint.style.background = stripes(colors.map((c) => `color-mix(in srgb, ${c} var(--tint), transparent)`), true);
-
-      const names = people.map((m) => m.name.split(/\s+/)[0]).join(', ');
-      const bar = h('div', { class: `part-bar${state}`, title: `${part.label}${names ? `: ${names}` : ''}`, dataset: { partId: part.id } },
-        firstColumn && h('span', { class: 'part-label' }, part.label, names && h('span', { class: 'part-names' }, ` · ${names}`)));
-      Object.assign(bar.style, { left: `${col.x - em * 1.6}px`, top: `${col.top}px`, width: `${em * 1.2}px`, height: `${height}px` });
-      bar.style.background = stripes(colors);
-      nodes.push(tint, bar);
-      firstColumn = false;
+    for (const col of columns.values()) {
+      colors.forEach((c, k) => {
+        const pad = k * 4;
+        const br = place(h('div', { class: `part-bracket${state}`, title }),
+          col.x - em * 0.55 - pad, col.top - pad, em * 0.45 + pad, col.bottom - col.top + pad * 2);
+        br.style.borderColor = c;
+        nodes.push(br);
+      });
+      const lbl = place(h('div', { class: `part-label${state}`, title }, h('span', { class: 'part-label-in' }, partText(part, people))),
+        col.x - em * 1.8 - (colors.length - 1) * 4, col.top, em, col.bottom - col.top);
+      lbl.style.fontSize = `${Math.max(11, em * 0.6)}px`;
+      nodes.push(lbl);
     }
   }
   layerEl.replaceChildren(...nodes);

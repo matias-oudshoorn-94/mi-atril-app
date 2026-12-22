@@ -4,7 +4,7 @@ import { currentSpace, bandName, pickBand } from '../space.js';
 import { cachedBands } from '../api.js';
 import { normalizeText, classifyLine } from '../chords.js';
 import { renderSheet } from '../sheet.js';
-import { resolveLine, partDialog } from '../parts.js';
+import { resolveLine, partDialog, renderParts } from '../parts.js';
 import { musicianDialog, freeColor } from '../musicians.js';
 import { canRecord, recordDialog, playButton, stopPlayback, formatTime } from '../audio.js';
 
@@ -35,6 +35,8 @@ export default async function editor(root, { id } = {}) {
   const key = h('input', { class: 'field-input', value: song.key, placeholder: 'Ej: E', maxlength: 12, autocomplete: 'off', autocapitalize: 'off', oninput: markDirty });
 
   const preview = h('div', { class: 'sheet-body' });
+  const previewLayer = h('div', { class: 'parts-layer', 'aria-hidden': 'true' });
+  const previewCanvas = h('div', { class: 'sheet-canvas' }, previewLayer, preview);
   const currentLines = () => normalizeText(text.value).split('\n');
   const clipRange = (c, lines) => {
     const from = resolveLine(c.from, c.fromText, lines);
@@ -68,7 +70,7 @@ export default async function editor(root, { id } = {}) {
           onclick: () => record(from, to),
         }, icon('mic', 16))));
     }
-    tintParts(lines);
+    drawPreviewParts(lines);
     renderClipList();
     renderPartsPanel();
   };
@@ -177,20 +179,21 @@ export default async function editor(root, { id } = {}) {
       p.label, namesOf(p) && h('span', { class: 'part-chip-names' }, ` · ${namesOf(p)}`));
     return chip;
   }
-  /** Tinte de color detrás de las líneas que tienen una parte asignada. */
-  function tintParts(lines) {
+  /** Corchetes (quién canta) y subrayados (coros) en la vista previa, igual que en el atril. */
+  function drawPreviewParts(lines = currentLines()) {
     if (!existing) return;
-    const map = musicianById();
-    for (const p of parts) {
-      const { from, to } = clipRange(p, lines);
-      const color = map.get(p.who[0])?.color;
-      for (let i = from; i <= to; i++) {
-        const ln = preview.querySelector(`.ln[data-i="${i}"]`);
-        if (!ln) continue;
-        ln.classList.add('in-part');
-        if (color) ln.style.setProperty('--part-color', color);
-      }
+    preview.classList.toggle('has-gutter', parts.length > 0);
+    const base = previewCanvas.getBoundingClientRect();
+    const boxes = new Map();
+    for (const el of preview.querySelectorAll('.ln[data-i]')) {
+      const r = el.getBoundingClientRect();
+      if (!r.width) continue;
+      const i = Number(el.dataset.i);
+      boxes.set(i, { i, x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height });
     }
+    renderParts(previewLayer, parts, {
+      boxes, lines, musicianById: musicianById(), filter: 'all', em: parseFloat(getComputedStyle(preview).fontSize) || 14,
+    });
   }
   /** Guarda en el tema a los integrantes de la banda que ahora tienen una parte. */
   function keepReferenced(who) {
@@ -387,7 +390,7 @@ export default async function editor(root, { id } = {}) {
           text),
         h('div', { class: 'editor-pane pane-preview' },
           h('div', { class: 'pane-toolbar' }, h('span', { class: 'pane-hint' }, 'Así se va a ver en el atril')),
-          h('div', { class: 'sheet theme-paper' }, preview))),
+          h('div', { class: 'sheet theme-paper' }, previewCanvas))),
       existing && h('section', { class: 'panel clips-panel' },
         h('div', { class: 'panel-head' },
           h('h2', { class: 'panel-title' }, 'Músicos y partes'),
@@ -406,11 +409,15 @@ export default async function editor(root, { id } = {}) {
 
   const onBeforeUnload = (e) => { if (dirty) e.preventDefault(); };
   window.addEventListener('beforeunload', onBeforeUnload);
+  // Las partes se dibujan sobre la vista previa: redibujar cuando aparece o cambia de tamaño.
+  const previewResize = existing && new ResizeObserver(() => drawPreviewParts());
+  if (previewResize) previewResize.observe(previewCanvas);
 
   return {
     canLeave: () => !dirty || confirmDialog('Tenés cambios sin guardar. ¿Salir igual?', { ok: 'Salir sin guardar', cancel: 'Seguir editando', danger: true }),
     cleanup: () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
+      previewResize?.disconnect();
       stopPlayback();
       // Audios de un tema nuevo que nunca se guardó: no dejar huérfanos.
       if (!existing && !savedOnce) clips.discardForSong(song.id).catch(() => {});

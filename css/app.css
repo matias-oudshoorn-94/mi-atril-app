@@ -483,25 +483,27 @@ button, input, textarea { font: inherit; color: inherit; }
 .reader-controls a.icon-btn, .reader-controls button.icon-btn:disabled { color: var(--cream); }
 
 /* ───────── Partes (coros, solos…) ───────── */
-.sheet-body.has-gutter { padding-left: 1.85em; }
+.sheet-body.has-gutter { padding-left: 2.1em; }
 .parts-layer { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
-.part-tint { position: absolute; border-radius: .35em; --tint: 13%; }
-.theme-stage .part-tint { --tint: 22%; }
-.part-tint.is-mine { --tint: 26%; }
-.theme-stage .part-tint.is-mine { --tint: 34%; }
-.part-tint.is-other { display: none; }
-.part-bar {
-  position: absolute; overflow: hidden; border-radius: .55em;
-  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / .35), 0 1px 3px rgb(0 0 0 / .25);
-  display: flex; justify-content: center;
+.part-bracket {
+  position: absolute; box-sizing: border-box;
+  border: .2em solid var(--section); border-right: 0; border-radius: .3em 0 0 .3em;
 }
-.part-bar.is-other { opacity: .28; }
 .part-label {
-  writing-mode: vertical-rl; transform: rotate(180deg);
-  padding: .4em 0; font-family: var(--font-ui); font-weight: 800; font-size: .64em; letter-spacing: .05em;
-  text-transform: uppercase; color: #fff; text-shadow: 0 1px 2px rgb(0 0 0 / .6); white-space: nowrap;
+  position: absolute; display: flex; align-items: center; justify-content: center;
 }
-.part-names { font-weight: 600; text-transform: none; letter-spacing: 0; }
+.part-label-in { writing-mode: vertical-rl; transform: rotate(180deg); }
+.part-label, .part-tag {
+  font-family: var(--font-ui); font-size: .72em; font-weight: 800; white-space: nowrap; color: var(--paper-ink);
+}
+.part-kind { text-transform: uppercase; letter-spacing: .06em; opacity: .75; }
+.part-name { font-weight: 800; }
+.part-underline { position: absolute; height: .13em; min-height: 2px; border-radius: 1px; }
+.part-tag {
+  position: absolute; padding: .1em .55em; border: 1.5px solid var(--section); border-radius: 999px;
+  background: color-mix(in srgb, var(--paper, #f1e1bd) 85%, transparent); line-height: 1.5;
+}
+.part-bracket.is-other, .part-label.is-other, .part-underline.is-other, .part-tag.is-other { opacity: .22; }
 .ink-select { fill: var(--teal-light); opacity: .28; }
 
 .chip-row { display: flex; flex-wrap: wrap; gap: .4rem; }
@@ -659,5 +661,4 @@ a.space-switch { padding-right: .9rem; }
 .part-chip-names { font-weight: 400; }
 .part-dots { display: inline-flex; }
 .part-dots i { width: 10px; height: 10px; border-radius: 50%; margin-right: -3px; box-shadow: 0 0 0 1.5px var(--paper); }
-.sheet-body .ln.in-part { background: color-mix(in srgb, var(--part-color, var(--section)) 16%, transparent); box-shadow: inset 4px 0 0 var(--part-color, var(--section)); padding-left: .4em; }
 .parts-list-head { margin: 1rem 0 .5rem; font-size: .8rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
