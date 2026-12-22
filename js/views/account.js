@@ -5,7 +5,7 @@ import { purgeBand, outbox } from '../db.js';
 import { setSpace, currentSpace } from '../space.js';
 import { bandsChanged, syncNow, syncState } from '../sync.js';
 
-const SITE = 'https://appmiatril.com.ar/';
+const SITE = new URL('./', document.baseURI).href.replace(/#.*$/, ''); // el dominio donde está publicada la app
 const PENDING_JOIN_KEY = 'mi-atril:join';
 const CODE_RE = /^[A-HJ-NP-Z2-9]{8}$/;
 const COLORS = ['#e63946', '#2a9d8f', '#e9b949', '#3a86ff', '#9b5de5', '#f4845f', '#06d6a0', '#ef476f'];

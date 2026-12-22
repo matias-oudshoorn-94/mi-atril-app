@@ -19,7 +19,7 @@ $path = trim(preg_replace('#^.*?/api/(index\.php/?)?#', '', $path), '/');
 
 $U = '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})';
 $routes = [
-    ['GET', 'health', fn () => json_out(['ok' => true, 'time' => now_ms()])],
+    ['GET', 'health', 'health'],
     ['POST', 'auth/request', 'auth_request'],
     ['POST', 'auth/verify', 'auth_verify'],
     ['POST', 'auth/logout', 'auth_logout'],
@@ -58,4 +58,24 @@ try {
 function db_in_transaction(): bool
 {
     try { return db()->inTransaction(); } catch (Throwable) { return false; }
+}
+
+/** Diagnóstico sin datos sensibles: ¿se encontró la config?, ¿conecta la base?, ¿están las tablas? */
+function health(): never
+{
+    $out = ['ok' => false, 'config' => false, 'db' => false, 'tables' => false, 'mail' => false, 'storage' => false, 'time' => now_ms()];
+    try { config(); $out['config'] = true; } catch (Throwable) { json_out($out, 503); }
+    $c = config();
+    $out['mail'] = !empty($c['smtp_pass']) && $c['smtp_pass'] !== 'CAMBIAR' && !empty($c['mail_from']);
+    try {
+        $out['storage'] = is_writable(storage_dir());
+        $pdo = db(); // crea las tablas la primera vez
+        $out['db'] = true;
+        $n = (int) $pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('users','login_codes','sessions','bands','band_members','records','rate_limits')")->fetchColumn();
+        $out['tables'] = $n === 7;
+    } catch (Throwable $e) {
+        error_log('[mi-atril] health: ' . $e->getMessage());
+    }
+    $out['ok'] = $out['config'] && $out['db'] && $out['tables'] && $out['mail'] && $out['storage'];
+    json_out($out, $out['ok'] ? 200 : 503);
 }
