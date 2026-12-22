@@ -1,0 +1,74 @@
+// Arranque y navegación. Rutas con "#" para que funcione en cualquier
+// hosting estático (GitHub Pages) sin configurar nada en el servidor.
+import { h, toast } from './ui.js';
+import { requestPersistence } from './db.js';
+import library from './views/library.js';
+import editor from './views/editor.js';
+import reader from './views/reader.js';
+
+const UUID = '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})';
+const routes = [
+  { re: /^\/?$/, view: library },
+  { re: /^\/tema\/nuevo$/, view: editor },
+  { re: new RegExp(`^/tema/${UUID}/editar$`), view: editor, params: (m) => ({ id: m[1] }) },
+  { re: new RegExp(`^/tema/${UUID}$`), view: reader, params: (m) => ({ id: m[1] }) },
+];
+
+const root = document.getElementById('app');
+let current = null;      // { cleanup?, canLeave? } de la vista activa
+let currentHash = location.hash;
+let reverting = false;
+let navToken = 0;
+
+async function render() {
+  current?.cleanup?.();
+  current = null;
+  currentHash = location.hash;
+  const token = ++navToken;
+
+  const path = decodeURIComponent(location.hash.replace(/^#/, '')) || '/';
+  const route = routes.find((r) => r.re.test(path));
+  if (!route) { location.replace('#/'); return; }
+
+  const container = h('main', { class: 'view' });
+  root.replaceChildren(container);
+  window.scrollTo(0, 0);
+  try {
+    const result = await route.view(container, route.params?.(route.re.exec(path)) ?? {});
+    if (token !== navToken) { result?.cleanup?.(); return; } // se navegó mientras cargaba
+    current = result || null;
+  } catch (err) {
+    console.error(err);
+    container.replaceChildren(h('div', { class: 'container empty' },
+      h('h2', {}, 'Algo salió mal'),
+      h('p', {}, 'No pudimos abrir esta pantalla.'),
+      h('a', { class: 'btn btn-red', href: '#/' }, 'Volver al inicio')));
+  }
+}
+
+window.addEventListener('hashchange', async () => {
+  if (reverting) { reverting = false; return; }
+  if (current?.canLeave && !(await current.canLeave())) {
+    reverting = true;
+    location.hash = currentHash;
+    return;
+  }
+  render();
+});
+
+async function boot() {
+  // Esperamos la fuente monoespaciada: el ajuste de tamaño la necesita medida.
+  try { await document.fonts.load('16px "Courier Prime"'); } catch { /* seguimos igual */ }
+  render();
+  requestPersistence();
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('SW no registrado', err));
+  }
+}
+
+window.addEventListener('unhandledrejection', (e) => {
+  console.error(e.reason);
+  toast('Ocurrió un error inesperado.');
+});
+
+boot();

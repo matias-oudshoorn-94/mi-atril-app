@@ -1,1 +1,57 @@
 # Mi Atril
+
+Atril digital para músicos: pegás la letra con acordes que encontraste en internet
+y la leés a pantalla completa mientras tocás. Pensada para iPad (con Apple Pencil),
+funciona también en iPhone y en la compu.
+
+## Cómo está hecha
+
+- **PWA sin compilación**: HTML + CSS + JavaScript nativo (módulos ES). No hay `npm install`,
+  ni bundler, ni build. Lo que está en el repo es exactamente lo que se publica.
+- **Datos locales**: los temas se guardan en el dispositivo (IndexedDB). No hay servidor
+  ni cuentas. Desde la pantalla principal se descarga o importa un respaldo `.json`.
+- **Offline**: un service worker cachea la app; se puede tocar sin wifi.
+- **Seguridad**: Content-Security-Policy estricta (solo recursos propios), sin scripts de
+  terceros, fuentes servidas localmente y el texto del usuario se inserta siempre como texto.
+
+```
+index.html             entrada de la app
+manifest.webmanifest   nombre, íconos y modo pantalla completa al instalarla
+sw.js                  caché offline (subí CACHE si agregás archivos a PRECACHE)
+css/app.css            estilos (paleta y tipografías del logo)
+js/app.js              arranque y rutas (#/, #/tema/nuevo, #/tema/:id, #/tema/:id/editar)
+js/chords.js           detección de acordes, secciones y transposición
+js/sheet.js            dibuja la hoja (letra + acordes) y ajusta el tamaño
+js/db.js               almacenamiento local y respaldos
+js/ui.js               helpers de interfaz
+js/views/              pantallas: biblioteca, editor y lectura
+assets/                logo, íconos y fuentes (Lobster, Roboto Slab, Courier Prime)
+```
+
+## Probar en la compu
+
+```sh
+python3 -m http.server 8000
+# abrir http://localhost:8000
+```
+
+## Publicar (GitHub Pages)
+
+1. En GitHub: **Settings → Pages → Build and deployment → Deploy from a branch**,
+   rama `main`, carpeta `/ (root)`.
+2. Queda publicada en `https://matias-oudshoorn-94.github.io/mi-atril-app/`.
+   Cada `git push` a `main` actualiza la app en un par de minutos.
+
+### Instalar en el iPad
+
+Abrir la URL en **Safari → Compartir → Agregar a pantalla de inicio**. Se abre a pantalla
+completa, con el ícono del logo, y funciona offline. Instalada así, iPadOS no borra los
+datos guardados.
+
+## Hoja de ruta
+
+- [x] **Etapa 1**: biblioteca de temas, editor con vista previa, lectura a pantalla completa
+      (tamaño automático, 2 columnas, transposición, tema claro/oscuro, pantalla siempre encendida).
+- [ ] **Etapa 2**: anotaciones con Apple Pencil sobre la hoja (resaltar, escribir notas).
+- [ ] **Etapa 3**: proyectos / listas de temas con músicos, cada uno con su color.
+- [ ] **Etapa 4**: asignar partes y coros a cada músico; vista filtrada por músico.
