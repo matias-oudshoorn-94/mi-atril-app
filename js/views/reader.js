@@ -1,7 +1,7 @@
 import { h, icon, iconButton, toolButton, setCaption, toast, confirmDialog, debounce, avatar } from '../ui.js';
 import { songs, annotations, projects } from '../db.js';
-import { transposeChord, isChord, longestLine, normalizeText, classifyLine } from '../chords.js';
-import { renderParts, partDialog, resolveLine, expandRange, stanzaRange } from '../parts.js';
+import { transposeChord, isChord, longestLine, normalizeText } from '../chords.js';
+import { renderParts, partDialog, resolveLine, expandRange, stanzaRange, partCols, partSnippet } from '../parts.js';
 import { renderSheet, fitFontSize, monoCharRatio } from '../sheet.js';
 import { createInkLayer, PEN_COLORS, HL_COLORS, PEN_SIZES } from '../ink.js';
 import { formatTime } from '../audio.js';
@@ -350,11 +350,7 @@ export default async function reader(root, { id, projectId }) {
     const from = resolveLine(p.from, p.fromText, lines);
     return { from, to: Math.max(from, resolveLine(p.to, p.toText, lines)) };
   }
-  function previewOf(from, to) {
-    const lyric = lines.slice(from, to + 1).filter((l) => classifyLine(l) === 'lyric').map((l) => l.trim());
-    if (!lyric.length) return null;
-    return lyric.length > 2 ? `${lyric[0]} / ${lyric[1]} …` : lyric.join(' / ');
-  }
+  const previewOf = (from, to, cols = {}) => partSnippet(lines, from, to, cols.fromCol, cols.toCol);
   function savePartsNow() {
     inkDirty = true;
     editSeq++;
@@ -363,26 +359,31 @@ export default async function reader(root, { id, projectId }) {
   }
   async function editPart(part) {
     const { from, to } = partRange(part);
-    const result = await partDialog({ musicians, part, preview: previewOf(from, to) });
+    const result = await partDialog({ musicians, part, preview: previewOf(from, to, partCols(part, lines, from, to)) });
     if (result === 'delete') parts = parts.filter((p) => p.id !== part.id);
     else if (result) parts = parts.map((p) => (p.id === part.id ? { ...p, ...result, updatedAt: Date.now() } : p));
     else return;
     savePartsNow();
   }
-  async function selectLines({ from, to, tap }) {
+  async function selectLines({ from, to, fromCol = null, toCol = null, tap }) {
     if (!musicians.length) { toast('Agregá músicos al proyecto para asignarles partes.'); return; }
     if (tap) {
       // Tocar una parte existente la edita; tocar otra línea elige su estrofa.
       const hit = parts.find((p) => { const r = partRange(p); return from >= r.from && from <= r.to; });
       if (hit) { editPart(hit); return; }
       ({ from, to } = stanzaRange(body, from));
-    } else {
-      ({ from, to } = expandRange(body, from, to));
+    } else if (fromCol == null && toCol == null) {
+      ({ from, to } = expandRange(body, from, to)); // líneas completas: con sus acordes
     }
+    const cols = tap ? {} : { fromCol, toCol };
     const initialWho = who ? [who] : filter !== 'all' ? [filter] : [];
-    const result = await partDialog({ musicians, preview: previewOf(from, to), initialWho });
+    const result = await partDialog({ musicians, preview: previewOf(from, to, cols), initialWho });
     if (!result || result === 'delete') return;
-    parts = [...parts, { id: crypto.randomUUID(), from, to, fromText: lines[from] ?? '', toText: lines[to] ?? '', ...result, updatedAt: Date.now() }];
+    parts = [...parts, {
+      id: crypto.randomUUID(), from, to, fromText: lines[from] ?? '', toText: lines[to] ?? '',
+      ...(cols.fromCol != null && { fromCol: cols.fromCol }), ...(cols.toCol != null && { toCol: cols.toCol }),
+      ...result, updatedAt: Date.now(),
+    }];
     savePartsNow();
     toast(`${result.label} asignado.`);
   }

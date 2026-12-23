@@ -244,6 +244,9 @@ function sanitizePart(p) {
     to: Math.max(from, to),
     fromText: str(p.fromText, 1000),
     toText: str(p.toText, 1000),
+    // Si empieza o termina a mitad de línea (algunas palabras): columna en esa línea.
+    ...(Number.isInteger(p.fromCol) && { fromCol: clampInt(p.fromCol, 0, 1000, 0) }),
+    ...(Number.isInteger(p.toCol) && { toCol: clampInt(p.toCol, 0, 1000, 0) }),
     label: str(p.label, 40).trim() || 'Parte',
     who: [...new Set((Array.isArray(p.who) ? p.who : []).map((w) => str(w, 64)).filter(Boolean))].slice(0, 30),
     updatedAt: Number.isFinite(p.updatedAt) ? p.updatedAt : 0,

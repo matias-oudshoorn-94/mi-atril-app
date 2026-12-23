@@ -4,7 +4,7 @@ import { currentSpace, bandName, pickBand } from '../space.js';
 import { cachedBands } from '../api.js';
 import { normalizeText, classifyLine } from '../chords.js';
 import { renderSheet, monoCharRatio } from '../sheet.js';
-import { resolveLine, partDialog, renderParts } from '../parts.js';
+import { resolveLine, partDialog, renderParts, partCols, partSnippet, snapWords, rangeFromSelection } from '../parts.js';
 import { musicianDialog, freeColor } from '../musicians.js';
 import { markDialog, enableMarkDrag, markSource } from '../marks.js';
 import { categoryField, categoriesOf } from '../categories.js';
@@ -24,7 +24,7 @@ const STEPS = [
   { id: 'datos', label: 'Datos', icon: 'note', hint: 'Tono, duración (con la duración la hoja baja sola al tocar) y categorías para encontrarlo rápido.' },
   {
     id: 'partes', label: 'Partes y etiquetas', icon: 'tag', needsSaved: true,
-    hint: 'Quién canta cada parte: tocá la etiqueta 🏷 de una estrofa en la vista previa, o seleccioná líneas y “Asignar parte”. Para una etiqueta (“Platillo”, “Break”…) arrastrá “+ Etiqueta” a la hoja, soltala donde va y escribí el nombre.',
+    hint: 'Quién canta cada parte: tocá la etiqueta 🏷 de una estrofa en la vista previa, o seleccioná palabras o líneas y “Asignar parte”. Para una etiqueta (“Platillo”, “Break”…) arrastrá “+ Etiqueta” a la hoja, soltala donde va y escribí el nombre.',
     hintNew: 'Acá asignás quién canta cada parte y ponés etiquetas como “Platillo” o “Break”.',
   },
   {
@@ -147,9 +147,11 @@ export default async function editor(root, { id } = {}) {
     const words = lyric.trim().split(/\s+/);
     return words.slice(0, 4).join(' ') + (words.length > 4 ? '…' : '');
   }
-  function previewOf(from, to, lines) {
-    const lyric = lines.slice(from, to + 1).filter((l) => classifyLine(l) === 'lyric').map((l) => l.trim());
-    return lyric.length > 2 ? `${lyric[0]} / ${lyric[1]} …` : lyric.join(' / ') || null;
+  const previewOf = (from, to, lines, cols = {}) => partSnippet(lines, from, to, cols.fromCol, cols.toCol);
+  /** Texto de una parte guardada (solo sus palabras, si es de algunas palabras). */
+  function partPreview(p, lines) {
+    const { from, to } = clipRange(p, lines);
+    return previewOf(from, to, lines, partCols(p, lines, from, to));
   }
   async function record(from, to) {
     const lines = currentLines();
@@ -169,19 +171,24 @@ export default async function editor(root, { id } = {}) {
       toast(err.message);
     }
   }
-  /** Líneas seleccionadas en el texto, como rango de la letra ordenada. */
+  /**
+   * Lo seleccionado en el texto, como rango de la letra ordenada. Incluye dónde empieza y
+   * termina dentro de la línea (fromCol / toCol), para las partes de algunas palabras.
+   */
   function selectedRange() {
-    const a = text.selectionStart;
-    const b = text.selectionEnd;
+    const a = Math.min(text.selectionStart, text.selectionEnd);
+    const b = Math.max(text.selectionStart, text.selectionEnd);
     if (a === b) return null;
     const raw = text.value;
     const rawLines = raw.split('\n');
     const lines = currentLines();
     const at = (pos) => raw.slice(0, pos).split('\n').length - 1;
-    const startRaw = at(Math.min(a, b));
-    const endRaw = at(Math.max(a, b) - 1);
+    const lineStart = (n) => rawLines.slice(0, n).reduce((sum, l) => sum + l.length + 1, 0);
+    const startRaw = at(a);
+    const endRaw = at(b - 1);
     const from = resolveLine(startRaw, normalizeText(rawLines[startRaw]), lines);
-    return { from, to: Math.max(from, resolveLine(endRaw, normalizeText(rawLines[endRaw]), lines)) };
+    const to = Math.max(from, resolveLine(endRaw, normalizeText(rawLines[endRaw]), lines));
+    return { from, to, fromCol: a - lineStart(startRaw), toCol: b - lineStart(endRaw) };
   }
   // ── Etiquetas sueltas ("Platillo", "Percu suave"…): se arrastran a la hoja y después se nombran ──
   const charWidth = (ln) => (parseFloat(getComputedStyle(ln).fontSize) || 14) * monoCharRatio();
@@ -275,30 +282,38 @@ export default async function editor(root, { id } = {}) {
       if (m) { const { fromBand, ...rest } = m; musicians.push(rest); }
     }
   }
-  async function assignPart(from, to) {
+  async function assignPart(from, to, cols = {}) {
     if (!available().length) {
       toast('Primero agregá los músicos del tema (abajo, en “Músicos y partes”).');
       return addMusician();
     }
     const lines = currentLines();
-    const result = await partDialog({ musicians: available(), preview: previewOf(from, to, lines) });
+    const result = await partDialog({ musicians: available(), preview: previewOf(from, to, lines, cols) });
     if (!result || result === 'delete') return;
     keepReferenced(result.who);
-    parts = [...parts, { id: crypto.randomUUID(), from, to, fromText: lines[from] ?? '', toText: lines[to] ?? '', ...result, updatedAt: Date.now() }]
+    parts = [...parts, {
+      id: crypto.randomUUID(), from, to, fromText: lines[from] ?? '', toText: lines[to] ?? '',
+      ...(cols.fromCol != null && { fromCol: cols.fromCol }), ...(cols.toCol != null && { toCol: cols.toCol }),
+      ...result, updatedAt: Date.now(),
+    }]
       .sort((a, b) => a.from - b.from);
     markDirty();
     updatePreview();
     toast(`${result.label} asignado. Acordate de guardar.`);
   }
+  /** "Asignar parte" con lo seleccionado: palabras o líneas, en la vista previa o en el texto. */
   function assignSelection() {
-    const r = selectedRange();
-    if (!r) { toast('Seleccioná en el texto las líneas de la parte, o usá la etiqueta de cada estrofa en la vista previa.'); return; }
-    assignPart(r.from, r.to);
+    const r = rangeFromSelection(preview) || (document.activeElement === text || text.selectionStart !== text.selectionEnd ? selectedRange() : null);
+    if (!r) { toast('Seleccioná las palabras o líneas de la parte (en la vista previa o en el texto), o usá la etiqueta 🏷 de cada estrofa.'); return; }
+    const lines = currentLines();
+    const cols = snapWords(lines, r.from, r.fromCol, r.to, r.toCol);
+    window.getSelection()?.removeAllRanges();
+    assignPart(r.from, r.to, cols);
   }
   async function editPart(part) {
     const lines = currentLines();
     const { from, to } = clipRange(part, lines);
-    const result = await partDialog({ musicians: available(), part, preview: previewOf(from, to, lines) });
+    const result = await partDialog({ musicians: available(), part, preview: previewOf(from, to, lines, partCols(part, lines, from, to)) });
     if (!result) return;
     if (result === 'delete') parts = parts.filter((p) => p.id !== part.id);
     else { keepReferenced(result.who); parts = parts.map((p) => (p.id === part.id ? { ...p, ...result, updatedAt: Date.now() } : p)); }
@@ -345,12 +360,11 @@ export default async function editor(root, { id } = {}) {
         h('span', { class: 'musician-text' }, h('strong', {}, m.name), h('span', { class: 'muted' }, m.role || (m.fromBand ? 'De la banda' : ''))))),
       h('button', { type: 'button', class: 'musician-chip musician-add', onclick: addMusician }, icon('plus'), 'Agregar músico'));
     partListEl.replaceChildren(...(parts.length ? parts.map((p) => {
-      const { from, to } = clipRange(p, lines);
       return h('div', { class: 'clip-row' },
         partChip(p),
-        h('div', { class: 'clip-info' }, h('span', { class: 'muted' }, previewOf(from, to, lines) || '')),
+        h('div', { class: 'clip-info' }, h('span', { class: 'muted' }, partPreview(p, lines) || '')),
         iconButton('trash', `Quitar parte ${p.label}`, () => removePart(p), 'icon-btn-danger'));
-    }) : [h('p', { class: 'muted clip-empty' }, 'Tocá la etiqueta de cada estrofa en la vista previa, o seleccioná líneas en el texto y tocá “Asignar parte”, para decir quién canta, quién hace los coros, el solo…')]));
+    }) : [h('p', { class: 'muted clip-empty' }, 'Tocá la etiqueta de cada estrofa en la vista previa, o seleccioná palabras o líneas y tocá “Asignar parte”, para decir quién canta, quién hace los coros, el solo…')]));
   }
   async function deleteClip(clip) {
     const msg = song.bandId && (existing || savedOnce)
@@ -524,7 +538,7 @@ export default async function editor(root, { id } = {}) {
           h('div', { class: 'pane-toolbar' },
             h('button', { type: 'button', class: 'btn btn-teal btn-sm step-letra', onclick: pasteFromClipboard }, icon('paste', 18), 'Pegar'),
             h('button', { type: 'button', class: 'btn btn-ghost btn-sm step-letra', onclick: tidy }, icon('fit', 16), 'Ordenar texto'),
-            existing && h('button', { type: 'button', class: 'btn btn-teal btn-sm step-partes', onclick: assignSelection, onpointerdown: (e) => e.preventDefault(), title: 'Seleccioná líneas y tocá acá' }, icon('tag', 16), 'Asignar parte'),
+            existing && h('button', { type: 'button', class: 'btn btn-teal btn-sm step-partes', onclick: assignSelection, onpointerdown: (e) => e.preventDefault(), title: 'Seleccioná palabras o líneas y tocá acá' }, icon('tag', 16), 'Asignar parte'),
             canRecordHere && h('button', { type: 'button', class: 'btn btn-teal btn-sm step-audios', onclick: recordSelection, onpointerdown: (e) => e.preventDefault() }, icon('mic', 16), 'Grabar selección')),
           text),
         h('div', { class: 'editor-pane pane-preview' },

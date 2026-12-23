@@ -3,6 +3,7 @@
 // los coros van subrayados con el color de cada músico. Igual que la tinta, se anclan
 // al número y texto de línea, así siguen al texto aunque cambie el diseño.
 import { h, showDialog, avatar } from './ui.js';
+import { classifyLine } from './chords.js';
 
 export const PART_LABELS = ['Voz', 'Coro', 'Dúo', 'Solo', 'Instrumental', 'Rap', 'Todos'];
 
@@ -12,6 +13,120 @@ export function resolveLine(i, text, lines) {
   let best = -1;
   lines.forEach((l, idx) => { if (l === text && (best < 0 || Math.abs(idx - i) < Math.abs(best - i))) best = idx; });
   return best >= 0 ? best : Math.min(i, lines.length - 1);
+}
+
+// ── Partes de algunas palabras ──
+// Una parte puede empezar y terminar a mitad de línea: `fromCol` (dónde empieza en la
+// línea `from`) y `toCol` (dónde termina, sin incluir, en la línea `to`). Sin columnas
+// abarca las líneas completas. Siempre se ajusta a palabras enteras.
+
+const isSpace = (c) => /\s/.test(c);
+const isLyric = (l) => classifyLine(l ?? '') === 'lyric';
+
+/**
+ * Ajusta columnas a palabras enteras. Devuelve { fromCol, toCol }; cada una queda en null
+ * si llega hasta el borde de la línea (o la línea no es de letra).
+ */
+export function snapWords(lines, from, fromCol, to, toCol) {
+  const a = lines[from] ?? '';
+  const b = lines[to] ?? '';
+  let fc = fromCol != null && isLyric(a) ? Math.min(Math.max(0, Math.round(fromCol)), a.length) : null;
+  let tc = toCol != null && isLyric(b) ? Math.min(Math.max(0, Math.round(toCol)), b.length) : null;
+  if (fc != null) {
+    while (fc > 0 && !isSpace(a[fc - 1])) fc--;          // al principio de la palabra
+    while (fc < a.length && isSpace(a[fc])) fc++;         // sin espacios adelante
+    if (fc <= a.search(/\S|$/)) fc = null;               // desde el principio: línea completa
+  }
+  if (tc != null) {
+    while (tc > 0 && tc < b.length && !isSpace(b[tc]) && !isSpace(b[tc - 1])) tc++; // hasta el final de la palabra
+    while (tc > 0 && isSpace(b[tc - 1])) tc--;            // sin espacios atrás
+    if (tc >= b.trimEnd().length) tc = null;              // hasta el final: línea completa
+  }
+  // Una sola línea sin ninguna palabra adentro: mejor la línea completa.
+  if (from === to && fc != null && tc != null && tc <= fc) { fc = null; tc = null; }
+  return { fromCol: fc, toCol: tc };
+}
+
+/** Columnas de una parte, solo si su línea no cambió (si el tema se editó, vuelve a líneas completas). */
+export function partCols(part, lines, from, to) {
+  return {
+    fromCol: Number.isInteger(part.fromCol) && lines[from] === part.fromText ? part.fromCol : null,
+    toCol: Number.isInteger(part.toCol) && lines[to] === part.toText ? part.toCol : null,
+  };
+}
+
+/** Texto de la parte para mostrarla ("hoy te vi / bajo la luna …"). */
+export function partSnippet(lines, from, to, fromCol = null, toCol = null) {
+  const out = [];
+  for (let i = from; i <= to; i++) {
+    const l = lines[i] ?? '';
+    if (!isLyric(l)) continue;
+    const piece = l.slice(i === from && fromCol != null ? fromCol : 0, i === to && toCol != null ? toCol : l.length).trim();
+    if (piece) out.push(piece);
+  }
+  if (!out.length) return null;
+  return out.length > 2 ? `${out[0]} / ${out[1]} …` : out.join(' / ');
+}
+
+/** Texto de una línea dibujada (sin las etiquetas que flotan adentro). */
+function textNodesOf(el) {
+  const nodes = [];
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.parentElement?.closest('.mark-at') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  return nodes;
+}
+
+/** Rango del DOM entre dos posiciones de caracteres de una línea dibujada. */
+function textRange(el, start, end) {
+  const nodes = textNodesOf(el);
+  const range = document.createRange();
+  let acc = 0;
+  let started = false;
+  for (const n of nodes) {
+    const len = n.length;
+    if (!started && start <= acc + len) { range.setStart(n, Math.max(0, start - acc)); started = true; }
+    if (started && end <= acc + len) { range.setEnd(n, Math.max(0, end - acc)); return range; }
+    acc += len;
+  }
+  if (!started) return null;
+  const last = nodes[nodes.length - 1];
+  range.setEnd(last, last.length);
+  return range;
+}
+
+/** Posición en caracteres de un punto del DOM dentro de una línea dibujada. */
+function textOffset(el, node, offset) {
+  const r = document.createRange();
+  r.setStart(el, 0);
+  r.setEnd(node, offset);
+  const frag = r.cloneContents();
+  frag.querySelectorAll('.mark-at').forEach((m) => m.remove());
+  return frag.textContent.length;
+}
+
+/**
+ * Lo que está seleccionado (con el dedo o el mouse) en la hoja `body`, como
+ * { from, fromCol, to, toCol }, o null si no hay nada seleccionado ahí.
+ */
+export function rangeFromSelection(body) {
+  const sel = window.getSelection?.();
+  if (!sel || !sel.rangeCount || sel.isCollapsed) return null;
+  const r = sel.getRangeAt(0);
+  if (!body.contains(r.commonAncestorContainer)) return null;
+  const lineOf = (node) => (node.nodeType === 3 ? node.parentElement : node)?.closest('.ln[data-i]');
+  let startLn = lineOf(r.startContainer);
+  let endLn = lineOf(r.endContainer);
+  const all = [...body.querySelectorAll('.ln[data-i]')].filter((ln) => r.intersectsNode(ln));
+  if (!all.length) return null;
+  const fromCol = startLn && startLn === all[0] ? textOffset(startLn, r.startContainer, r.startOffset) : null;
+  let toCol = endLn && endLn === all[all.length - 1] ? textOffset(endLn, r.endContainer, r.endOffset) : null;
+  startLn = all[0];
+  endLn = all[all.length - 1];
+  // Seleccionar hasta el principio de la línea siguiente no la incluye.
+  if (all.length > 1 && toCol === 0) { endLn = all[all.length - 2]; toCol = null; }
+  return { from: Number(startLn.dataset.i), fromCol, to: Number(endLn.dataset.i), toCol };
 }
 
 /** Extiende un rango para incluir pares completos (acordes + letra) usando el DOM renderizado. */
@@ -61,37 +176,46 @@ export function renderParts(layerEl, parts, { boxes, lines, musicianById, filter
   const root = layerEl.parentElement;
   const base = layerEl.getBoundingClientRect();
   const nodes = [];
+  const slots = new Map(); // línea → subrayados que ya tiene (los siguientes van más abajo)
   for (const part of parts) {
     const from = resolveLine(part.from, part.fromText, lines);
     const to = Math.max(from, resolveLine(part.to, part.toText, lines));
     const people = part.who.map((id) => musicianById.get(id)).filter(Boolean);
     const colors = people.length ? people.map((m) => m.color) : ['var(--section)'];
+    const { fromCol, toCol } = partCols(part, lines, from, to);
+    const words = fromCol != null || toCol != null;
     const mine = filter === 'all' || part.who.includes(filter) || !!part.alsoMatches?.includes(filter);
     const state = filter === 'all' ? '' : mine ? ' is-mine' : ' is-other';
     const title = `${part.label}${people.length ? `: ${people.map(firstName).join(', ')}` : ''}`;
 
-    if (isChorus(part.label)) {
+    // Los coros, y cualquier parte de algunas palabras, van subrayados.
+    if (isChorus(part.label) || words) {
       let tagged = false;
       for (let i = from; i <= to; i++) {
         const el = root?.querySelector(`.ln-lyric[data-i="${i}"]`);
-        // Solo el texto de la línea, sin las etiquetas que flotan adentro.
         if (!el) continue;
-        const textNodes = [...el.childNodes].filter((n) => !n.classList?.contains('mark-at'));
-        if (!textNodes.some((n) => n.textContent.trim())) continue;
-        const range = document.createRange();
-        range.setStart(el, 0);
-        range.setEnd(el, textNodes.length);
+        // Solo el texto de la línea, sin las etiquetas que flotan adentro.
+        const text = textNodesOf(el).map((n) => n.data).join('');
+        const start = Math.max(i === from && fromCol != null ? fromCol : 0, text.search(/\S|$/));
+        const end = Math.min(i === to && toCol != null ? toCol : text.length, text.trimEnd().length);
+        if (end <= start) continue;
+        const range = textRange(el, start, end);
+        if (!range) continue;
         const rects = [...range.getClientRects()].filter((r) => r.width > 0);
+        const slot = slots.get(i) || 0;
+        if (rects.length) slots.set(i, slot + colors.length);
         for (const r of rects) {
           colors.forEach((c, k) => {
             const u = place(h('div', { class: `part-underline${state}` }),
-              r.left - base.left, r.bottom - base.top + k * em * 0.2, r.width, null);
+              r.left - base.left, r.bottom - base.top + (slot + k) * em * 0.2, r.width, null);
             u.style.background = c;
             nodes.push(u);
           });
         }
         if (!tagged && rects.length) {
-          const r = rects[rects.length - 1];
+          // El cartel va al final de la línea, así no tapa el resto de la letra.
+          const lineEnd = textRange(el, 0, text.trimEnd().length)?.getClientRects();
+          const r = lineEnd?.length ? lineEnd[lineEnd.length - 1] : rects[rects.length - 1];
           const tag = place(h('div', { class: `part-tag${state}`, title }, partText(part, people)),
             r.right - base.left + em * 0.6, r.top - base.top + (r.height - Math.max(11, em * 0.6) * 1.8) / 2, null, null);
           tag.style.borderColor = colors[0];
@@ -128,6 +252,17 @@ export function renderParts(layerEl, parts, { boxes, lines, musicianById, filter
     }
   }
   layerEl.replaceChildren(...nodes);
+  // Varias partes en la misma línea: sus carteles van uno al lado del otro, sin pisarse.
+  const placed = [];
+  for (const tag of layerEl.querySelectorAll('.part-tag')) {
+    const top = tag.offsetTop;
+    let left = tag.offsetLeft;
+    for (const p of placed) {
+      if (Math.abs(p.top - top) < tag.offsetHeight && left < p.right + 4 && left + tag.offsetWidth > p.left) left = p.right + 6;
+    }
+    tag.style.left = `${left}px`;
+    placed.push({ top, left, right: left + tag.offsetWidth });
+  }
 }
 
 /** Diálogo para crear/editar una parte. Devuelve { label, who } | 'delete' | null. */

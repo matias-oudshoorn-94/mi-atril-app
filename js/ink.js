@@ -8,6 +8,9 @@
 // Con el Pencil se dibuja; con el dedo se scrollea (salvo que se active
 // "dibujar con el dedo" para iPhone o iPad sin lápiz).
 
+import { monoCharRatio } from './sheet.js';
+import { snapWords } from './parts.js';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 export const PEN_COLORS = ['ink', '#c0392b', '#0f766e', '#1d4ed8', '#7e22ce', '#c2410c'];
@@ -85,7 +88,8 @@ function distToSegment(px, py, [ax, ay], [bx, by]) {
  * @param opts.getLines   () => líneas del texto normalizado (para re-anclar por texto)
  * @param opts.onChange   (strokes) => void, se llama tras cada cambio para guardar
  * @param opts.styleFor   (stroke) => { visible, color }: filtra por músico y aplica su color
- * @param opts.onSelectLines  ({ from, to, tap }) => void: herramienta "parte" (elegir líneas)
+ * @param opts.onSelectLines  ({ from, to, fromCol, toCol, tap }) => void: herramienta "parte" (elegir
+ *   líneas o algunas palabras; las columnas quedan en null si abarca la línea completa)
  */
 export function createInkLayer(surface, { getEm, getLines, onChange, styleFor = (s) => ({ visible: true, color: s.color }), onSelectLines = () => {} }) {
   const layer = document.createElement('div');
@@ -251,14 +255,30 @@ export function createInkLayer(surface, { getEm, getLines, onChange, styleFor = 
     live.replaceChildren(strokeNode(stroke, pts, em, styleFor(stroke).color));
   }
 
+  // Columna (carácter) de la línea bajo el lápiz: la letra es monoespaciada.
+  const charW = () => getEm() * monoCharRatio();
+  const colAt = (box, x) => Math.max(0, Math.round((x - box.x) / charW()));
+
+  /** Selección en curso ordenada y ajustada a palabras: { from, to, fromCol, toCol }. */
+  function selectionRange(sel) {
+    let [a, b] = [sel.start, sel.end];
+    if (a.box.i > b.box.i || (a.box.i === b.box.i && a.col > b.col)) [a, b] = [b, a];
+    const cols = snapWords(getLines(), a.box.i, a.col, b.box.i, b.col);
+    return { from: a.box.i, to: b.box.i, ...cols };
+  }
+
   function drawSelection() {
     if (!selecting) { live.replaceChildren(); return; }
-    const lo = Math.min(selecting.start.i, selecting.end.i);
-    const hi = Math.max(selecting.start.i, selecting.end.i);
+    const { from, to, fromCol, toCol } = selectionRange(selecting);
+    const lines = getLines();
+    const cw = charW();
     const rects = [];
     for (const b of boxes.values()) {
-      if (b.i < lo || b.i > hi) continue;
-      rects.push(svgEl('rect', { class: 'ink-select', x: f(b.x - 4), y: f(b.y), width: f(b.w + 8), height: f(b.h) }));
+      if (b.i < from || b.i > to) continue;
+      const text = lines[b.i] ?? '';
+      const x0 = b.i === from && fromCol != null ? b.x + fromCol * cw : b.x - 4;
+      const x1 = b.i === to && toCol != null ? b.x + toCol * cw : Math.max(b.x + text.trimEnd().length * cw, b.x) + 4;
+      if (x1 > x0) rects.push(svgEl('rect', { class: 'ink-select', x: f(x0), y: f(b.y), width: f(x1 - x0), height: f(b.h) }));
     }
     live.replaceChildren(...rects);
   }
@@ -271,7 +291,8 @@ export function createInkLayer(surface, { getEm, getLines, onChange, styleFor = 
       const box = nearestBox(x, y);
       if (!box) return;
       const touch = e.pointerType === 'touch' && !fingerDraws; // el dedo sigue pudiendo scrollear
-      selecting = { pointerId: e.pointerId, start: box, end: box, touch, x0: e.clientX, y0: e.clientY };
+      const at = { box, col: colAt(box, x) };
+      selecting = { pointerId: e.pointerId, start: at, end: at, touch, x0: e.clientX, y0: e.clientY };
       if (!touch) { e.preventDefault(); layer.setPointerCapture(e.pointerId); drawSelection(); }
       return;
     }
@@ -312,8 +333,11 @@ export function createInkLayer(surface, { getEm, getLines, onChange, styleFor = 
     if (selecting && e.pointerId === selecting.pointerId) {
       if (selecting.touch) return;
       e.preventDefault();
-      const box = nearestBox(...local(e));
-      if (box && box !== selecting.end) { selecting.end = box; drawSelection(); }
+      const [x, y] = local(e);
+      const box = nearestBox(x, y);
+      if (!box) return;
+      const col = colAt(box, x);
+      if (box !== selecting.end.box || col !== selecting.end.col) { selecting.end = { box, col }; drawSelection(); }
       return;
     }
     if (erasing && e.pointerId === erasing.pointerId) {
@@ -338,9 +362,9 @@ export function createInkLayer(surface, { getEm, getLines, onChange, styleFor = 
       drawSelection();
       if (e.type === 'pointercancel') return; // el dedo scrolleó
       if (sel.touch && Math.hypot(e.clientX - sel.x0, e.clientY - sel.y0) > 12) return;
-      const from = Math.min(sel.start.i, sel.end.i);
-      const to = Math.max(sel.start.i, sel.end.i);
-      onSelectLines({ from, to, tap: sel.start === sel.end });
+      // Tocar (sin arrastrar) elige la estrofa; arrastrar elige líneas o palabras.
+      const tap = sel.start.box === sel.end.box && Math.abs(sel.start.col - sel.end.col) < 1;
+      onSelectLines({ ...selectionRange(sel), tap });
       return;
     }
     if (erasing && e.pointerId === erasing.pointerId) {
