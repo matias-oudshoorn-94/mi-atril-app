@@ -10,11 +10,15 @@ funciona también en iPhone y en la compu.
   ni bundler, ni build. Lo que está en el repo es exactamente lo que se publica.
 - **Datos locales primero**: todo se guarda en el dispositivo (IndexedDB) y funciona sin
   conexión.
-- **Bandas (opcional)**: con una cuenta (código por mail, sin contraseñas) se crea una banda
-  y se invita a los músicos con un link. Los temas, proyectos, partes, marcas del proyecto y
-  audios de la banda se sincronizan con una API PHP + MySQL en el mismo hosting. Las marcas
-  de los músicos se fusionan (no se pisan); en lo demás gana la última edición. El espacio
-  "Personal" y las marcas personales nunca salen del dispositivo.
+- **Cuenta (opcional)**: se entra con el mail (código de 6 números, sin contraseñas). Con
+  cuenta, el espacio **Personal** se guarda en el servidor, en un espacio privado de la
+  cuenta (una "banda" oculta de un solo integrante, sin invitación), y aparece en todos tus
+  dispositivos. Sin cuenta, todo queda solo en el dispositivo. Al entrar por primera vez se
+  sube lo Personal que ya había; al salir se borra del dispositivo (queda en la cuenta).
+- **Bandas**: se crea una banda y se invita a los músicos con un link. Los temas, proyectos,
+  partes, marcas del proyecto y audios de la banda se sincronizan con una API PHP + MySQL en
+  el mismo hosting. Las marcas de los músicos se fusionan (no se pierden); en lo demás gana
+  la última edición. Las marcas personales (capa privada) van al espacio Personal.
 - **Offline**: la app va empaquetada en el iPad (Capacitor); se puede tocar sin wifi.
 - **La web** (appmiatril.com.ar) es la misma app completa, desde cualquier navegador
   (bandas, temas, proyectos…), más la API. El mismo `index.html` se empaqueta para iOS.
@@ -37,11 +41,12 @@ js/db.js               almacenamiento local, cola de cambios para sincronizar y 
 js/merge.js            fusión de anotaciones (igual que la del servidor)
 js/api.js              cliente de la API y sesión
 js/sync.js             sincronización con las bandas (sube la cola, baja lo nuevo)
+js/artwork.js          tapas de los temas (las busca el servidor en iTunes y quedan guardadas)
 js/space.js            espacio de trabajo actual: Personal o una banda
 js/ui.js               helpers de interfaz
 js/views/              pantallas: temas, papelera, proyectos, proyecto, editor, lectura, cuenta y banda
 assets/                logo, íconos y fuentes (Lobster, Roboto Slab, Courier Prime)
-api/                   API PHP 8.1+ (sin dependencias): cuentas, bandas, sincronización, audios
+api/                   API PHP 8.1+ (sin dependencias): cuentas, bandas, sincronización, audios, tapas (iTunes)
 api/schema.sql         tablas MySQL/MariaDB (se crean solas en el primer pedido)
 api/config.sample.php  modelo de configuración (la real vive FUERA de public_html)
 .htaccess              HTTPS, cabeceras de seguridad y bloqueo de archivos internos

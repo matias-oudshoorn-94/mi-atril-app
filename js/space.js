@@ -19,24 +19,6 @@ export function setSpace(bandId) {
 
 export const bandName = (bandId) => (bandId ? cachedBands().find((b) => b.id === bandId)?.name ?? 'Banda' : 'Personal');
 
-/** Selector de espacio para la cabecera de inicio. */
-export function spaceSwitcher(onChange) {
-  const bands = isLoggedIn() ? cachedBands() : [];
-  const current = currentSpace();
-  if (!bands.length) {
-    return h('a', { class: 'space-switch', href: '#/cuenta', title: 'Bandas: compartí temas con tus músicos' },
-      icon('users', 18), h('span', {}, 'Personal'));
-  }
-  const select = h('select', {
-    class: 'space-select', 'aria-label': 'Espacio de trabajo',
-    onchange: () => { setSpace(select.value || null); onChange?.(); },
-  },
-  h('option', { value: '' }, 'Personal'),
-  bands.map((b) => h('option', { value: b.id }, b.name)));
-  select.value = current ?? '';
-  return h('label', { class: 'space-switch' }, icon('users', 18), select);
-}
-
 /** Pregunta a qué banda pasar algo. Resuelve el bandId o null. */
 export async function pickBand(what) {
   const bands = cachedBands();

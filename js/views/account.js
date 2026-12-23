@@ -1,8 +1,8 @@
 // Cuenta (entrar con un código por mail), bandas y sus músicos.
 import { h, toolButton, icon, iconButton, toast, showDialog, confirmDialog, avatar } from '../ui.js';
 import { siteUrl } from '../env.js';
-import { api, ApiError, currentUser, isLoggedIn, requestCode, verifyCode, logout, deleteAccount, updateName, refreshBands, cachedBands, cacheBand, uncacheBand } from '../api.js';
-import { purgeBand, outbox } from '../db.js';
+import { api, ApiError, currentUser, isLoggedIn, requestCode, verifyCode, logout, deleteAccount, updateName, refreshBands, cachedBands, cacheBand, uncacheBand, personalBandId } from '../api.js';
+import { purgeBand, purgePersonal, outbox } from '../db.js';
 import { setSpace, currentSpace } from '../space.js';
 import { bandsChanged, syncNow, syncState } from '../sync.js';
 
@@ -101,7 +101,21 @@ async function joinBand(code) {
   }
 }
 
-async function joinDialog() {
+/** Crear una banda (pide el nombre) y abrirla para invitar a los músicos. */
+export async function createBandDialog() {
+  const name = await nameDialog('Nueva banda', { label: 'Nombre de la banda', placeholder: 'Ej: Los del Fondo', ok: 'Crear' });
+  if (!name) return;
+  try {
+    const { band } = await api('bands', { method: 'POST', body: { name } });
+    cacheBand(band);
+    setSpace(band.id);
+    bandsChanged();
+    toast('Banda creada. Invitá a tus músicos con el código.');
+    location.hash = `#/banda/${band.id}`;
+  } catch (err) { toast(err.message); }
+}
+
+export async function joinDialog() {
   const input = h('input', { class: 'field-input code-input', placeholder: 'ABCD2345', maxlength: 40, autocomplete: 'off', autocapitalize: 'characters', autofocus: true });
   const code = await showDialog({
     title: 'Unirme a una banda',
@@ -125,7 +139,7 @@ export async function accountView(root) {
       h('section', { class: 'panel account-intro' },
         h('div', { class: 'empty-icon' }, icon('users', 48)),
         h('h2', {}, 'Tocá en banda'),
-        h('p', {}, 'Creá una banda e invitá a tus músicos: todos ven los mismos temas, proyectos, partes y audios, y lo que cambia uno le llega a los demás. Tus temas personales siguen siendo solo tuyos.'),
+        h('p', {}, 'Entrá con tu mail y tus temas quedan guardados en tu cuenta: no se pierden y los tenés en el iPad, el celu y la compu. Además podés crear una banda e invitar a tus músicos: todos ven los mismos temas, proyectos, partes y audios. Tus temas personales siguen siendo solo tuyos.'),
         h('button', { type: 'button', class: 'btn btn-red btn-lg', onclick: async () => { if (await loginDialog()) rerender(); } }, 'Entrar con mi mail'))));
     return {};
   }
@@ -151,38 +165,30 @@ export async function accountView(root) {
       icon('next', 20))) : [h('p', { class: 'muted' }, 'Todavía no estás en ninguna banda.')]));
   }
 
-  async function createBand() {
-    const name = await nameDialog('Nueva banda', { label: 'Nombre de la banda', placeholder: 'Ej: Los del Fondo', ok: 'Crear' });
-    if (!name) return;
-    try {
-      const { band } = await api('bands', { method: 'POST', body: { name } });
-      cacheBand(band);
-      setSpace(band.id);
-      bandsChanged();
-      toast('Banda creada. Invitá a tus músicos con el código.');
-      location.hash = `#/banda/${band.id}`;
-    } catch (err) { toast(err.message); }
-  }
+  const createBand = createBandDialog;
   async function editName() {
     const name = await nameDialog('Tu nombre', { value: user.name, placeholder: 'Como te ven los demás en la banda' });
     if (!name) return;
     try { await updateName(name); rerender(); } catch (err) { toast(err.message); }
   }
   async function doLogout() {
+    await syncNow(); // primero, subir lo que falte
     const pending = await outbox.count().catch(() => 0);
     const msg = pending
-      ? `Hay ${pending} cambio${pending === 1 ? '' : 's'} de la banda sin subir y se van a perder. ¿Salir igual?`
-      : '¿Salir de tu cuenta en este dispositivo? Tus temas personales quedan; los de las bandas se borran de este dispositivo hasta que vuelvas a entrar.';
+      ? `Hay ${pending} cambio${pending === 1 ? '' : 's'} sin subir (¿sin internet?) y se van a perder. ¿Salir igual?`
+      : '¿Salir de tu cuenta en este dispositivo? Tus temas personales y los de tus bandas quedan guardados en tu cuenta: se borran de este dispositivo y vuelven cuando entres de nuevo.';
     if (!(await confirmDialog(msg, { ok: 'Salir', danger: true }))) return;
     const ids = cachedBands().map((b) => b.id);
+    const personalId = personalBandId();
     await logout();
     for (const id of ids) await purgeBand(id);
+    await purgePersonal(personalId);
     setSpace(null);
     toast('Saliste de tu cuenta.');
     rerender();
   }
   async function doDelete() {
-    const ok = await confirmDialog('¿Borrar tu cuenta? Salís de todas tus bandas (las que quedan sin músicos se borran con sus temas y audios). Tus temas personales quedan en este dispositivo. No se puede deshacer.', { ok: 'Borrar mi cuenta', danger: true });
+    const ok = await confirmDialog('¿Borrar tu cuenta? Salís de todas tus bandas (las que quedan sin músicos se borran con sus temas y audios) y se borra la copia de tus temas personales guardada en la cuenta. En este dispositivo tus temas personales quedan. No se puede deshacer.', { ok: 'Borrar mi cuenta', danger: true });
     if (!ok) return;
     const ids = cachedBands().map((b) => b.id);
     try { await deleteAccount(); } catch (err) { toast(err.message); return; }

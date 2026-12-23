@@ -7,6 +7,7 @@ require __DIR__ . '/lib/mail.php';
 require __DIR__ . '/lib/auth.php';
 require __DIR__ . '/lib/bands.php';
 require __DIR__ . '/lib/sync.php';
+require __DIR__ . '/lib/artwork.php';
 
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
@@ -32,6 +33,7 @@ $path = trim(preg_replace('#^.*?/api/(index\.php/?)?#', '', $path), '/');
 $U = '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})';
 $routes = [
     ['GET', 'health', 'health'],
+    ['GET', 'artwork', 'artwork_get'],
     ['POST', 'auth/request', 'auth_request'],
     ['POST', 'auth/verify', 'auth_verify'],
     ['POST', 'auth/logout', 'auth_logout'],

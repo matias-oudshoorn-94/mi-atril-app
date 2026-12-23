@@ -4,7 +4,7 @@
 import { mergeAnnotations } from './merge.js';
 
 const DB_NAME = 'mi-atril';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 let dbPromise;
 
 function openDb() {
@@ -28,6 +28,8 @@ function openDb() {
         db.createObjectStore('outbox', { keyPath: 'key' }).createIndex('bandId', 'bandId');
       }
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'key' });
+      // v6: tapas de los temas (iTunes), guardadas en el dispositivo por artista + título.
+      if (!db.objectStoreNames.contains('artwork')) db.createObjectStore('artwork', { keyPath: 'key' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -58,11 +60,16 @@ const clampInt = (v, min, max, def) => (Number.isInteger(v) ? Math.min(max, Math
 const ids = (list, max) => [...new Set((Array.isArray(list) ? list : []).filter((x) => typeof x === 'string').map((x) => x.slice(0, 64)))].slice(-max);
 
 // ── Cola de cambios para sincronizar ──
-/** Anota que un registro de una banda cambió (o se borró) y hay que subirlo. */
+// Lo de una banda se sube a esa banda. Lo Personal (bandId null) se sube al espacio
+// privado de la cuenta cuando hay sesión; sin sesión espera en la cola.
+export const PERSONAL = 'personal';
+const outboxKey = (kind, id, bandId) => (bandId ? `${kind}:${id}` : `${PERSONAL}:${kind}:${id}`);
+
+/** Anota que un registro cambió (o se borró) y hay que subirlo. */
 async function markDirty(kind, id, bandId, deleted = false) {
-  if (!bandId) return;
-  await rawPut('outbox', { key: `${kind}:${id}`, kind, id, bandId, deleted, at: Date.now() });
-  window.dispatchEvent(new CustomEvent('mi-atril:dirty', { detail: { bandId } }));
+  const space = bandId || PERSONAL;
+  await rawPut('outbox', { key: outboxKey(kind, id, bandId), kind, id, bandId: space, deleted, at: Date.now() });
+  window.dispatchEvent(new CustomEvent('mi-atril:dirty', { detail: { bandId: space } }));
 }
 
 export const outbox = {
@@ -74,8 +81,24 @@ export const outbox = {
       if (current && current.at === e.at) await rawDelete('outbox', e.key);
     }
   },
-  has: async (kind, id) => !!(await rawGet('outbox', `${kind}:${id}`)),
+  has: async (kind, id, bandId) => !!(await rawGet('outbox', outboxKey(kind, id, bandId))),
+  /**
+   * La primera vez que se entra con una cuenta: anota todo lo Personal que ya había en
+   * este dispositivo para subirlo a la cuenta.
+   */
+  async seedPersonal() {
+    for (const s of await songs.all()) if (!s.bandId) await markDirty('song', s.id, null);
+    for (const p of await projects.all()) if (!p.bandId) await markDirty('project', p.id, null);
+    for (const a of await annotations.all()) if (!a.bandId) await markDirty('annotation', a.id, null);
+    for (const c of await clips.all()) if (!c.bandId && c.blob) await markDirty('clip', c.id, null);
+  },
   count: () => run('outbox', 'readonly', (s) => s.count()),
+};
+
+/** Tapas guardadas: { key, blob (null = no hay tapa), at }. */
+export const artworkStore = {
+  get: (key) => rawGet('artwork', key),
+  put: (record) => rawPut('artwork', record),
 };
 
 export const meta = {
@@ -159,7 +182,7 @@ export const songs = {
   async delete(id) {
     const song = await songs.get(id);
     await rawDelete('songs', id);
-    if (song?.bandId) await markDirty('song', id, song.bandId, true);
+    if (song) await markDirty('song', id, song.bandId, true);
     for (const a of await forSong('annotations', id)) await annotations.delete(a.id);
     for (const c of await forSong('clips', id)) await clips.delete(c.id);
   },
@@ -260,7 +283,7 @@ export const annotations = {
   async delete(id) {
     const a = await rawGet('annotations', id);
     await rawDelete('annotations', id);
-    if (a?.bandId) await markDirty('annotation', id, a.bandId, true);
+    if (a) await markDirty('annotation', id, a.bandId, true);
   },
 };
 
@@ -305,7 +328,7 @@ export const projects = {
   async delete(id) {
     const p = await projects.get(id);
     await rawDelete('projects', id);
-    if (p?.bandId) await markDirty('project', id, p.bandId, true);
+    if (p) await markDirty('project', id, p.bandId, true);
     // Las anotaciones del proyecto viven en su capa: se borran con él.
     for (const a of await annotations.all()) if (a.layer === id) await annotations.delete(a.id);
   },
@@ -320,7 +343,7 @@ export function sanitizeClip(input = {}) {
   if (!isId(input.songId)) return null;
   const bandId = bandOf(input.bandId);
   const hasBlob = input.blob instanceof Blob;
-  if (!hasBlob && !bandId) return null;
+  if (!hasBlob && !bandId && input.remote !== true) return null; // lo Personal sin audio solo si se está bajando
   if (hasBlob && input.blob.size > MAX_CLIP_BYTES) return null;
   const typeOf = (t) => (AUDIO_MIME_RE.test(t || '') ? t : 'audio/mp4');
   const mime = typeOf(hasBlob ? input.blob.type : input.mime);
@@ -360,13 +383,13 @@ export const clips = {
   async delete(id) {
     const c = await rawGet('clips', id);
     await rawDelete('clips', id);
-    if (c?.bandId) await markDirty('clip', id, c.bandId, true);
+    if (c) await markDirty('clip', id, c.bandId, true);
   },
   /** Borra los audios de un tema nuevo que nunca se guardó (no hay nada que avisar a la banda). */
   async discardForSong(songId) {
     for (const c of await forSong('clips', songId)) {
       await rawDelete('clips', c.id);
-      await rawDelete('outbox', `clip:${c.id}`);
+      await rawDelete('outbox', outboxKey('clip', c.id, c.bandId));
     }
   },
   /** Marca el archivo como subido sin generar otro cambio para sincronizar. */
@@ -378,7 +401,11 @@ export async function moveSongToBand(songId, bandId) {
   const song = await songs.get(songId);
   if (!song || song.bandId === bandId) return song;
   const moved = await songs.put({ ...song, bandId, updatedAt: Date.now() });
-  for (const c of await forSong('clips', songId)) await clips.put({ ...c, bandId, uploaded: false });
+  await markDirty('song', songId, null, true); // sale del espacio Personal de la cuenta
+  for (const c of await forSong('clips', songId)) {
+    await clips.put({ ...c, bandId, uploaded: false });
+    if (!c.bandId) await markDirty('clip', c.id, null, true);
+  }
   return moved;
 }
 
@@ -388,9 +415,13 @@ export async function moveProjectToBand(projectId, bandId) {
   if (!project) return null;
   for (const id of project.songIds) await moveSongToBand(id, bandId);
   for (const a of await annotations.all()) {
-    if (a.layer === projectId) await annotations.put({ ...a, bandId });
+    if (a.layer !== projectId) continue;
+    await annotations.put({ ...a, bandId });
+    if (!a.bandId) await markDirty('annotation', a.id, null, true);
   }
-  return projects.put({ ...project, bandId });
+  const moved = await projects.put({ ...project, bandId });
+  if (!project.bandId) await markDirty('project', projectId, null, true);
+  return moved;
 }
 
 // ── Cambios que llegan de la banda (no vuelven a la cola) ──
@@ -398,11 +429,16 @@ export async function moveProjectToBand(projectId, bandId) {
  * Aplica un cambio recibido del servidor. Devuelve true si cambió algo local.
  * `fetchClip(clipId)` descarga el audio (puede fallar sin conexión: se reintenta después).
  */
-export async function applyRemote(bandId, change, { fetchClip }) {
+export async function applyRemote(serverBandId, change, { fetchClip, personal = false }) {
   const { kind, id, deleted, data } = change;
-  const dirty = await outbox.has(kind, id);
+  // Lo que baja del espacio Personal de la cuenta queda sin banda (bandId null).
+  const bandId = personal ? null : serverBandId;
+  const dirty = await outbox.has(kind, id, bandId);
+  // Si acá ya está en una banda (lo pasaste), la copia vieja de Personal no lo pisa.
+  const movedAway = (local) => personal && !!local?.bandId;
   if (kind === 'song') {
     const local = await songs.get(id);
+    if (movedAway(local)) return false;
     if (deleted) {
       if (!local) return false;
       await rawDelete('songs', id);
@@ -415,15 +451,17 @@ export async function applyRemote(bandId, change, { fetchClip }) {
     return true;
   }
   if (kind === 'project') {
-    if (deleted) { await rawDelete('projects', id); return true; }
     const local = await projects.get(id);
+    if (movedAway(local)) return false;
+    if (deleted) { await rawDelete('projects', id); return true; }
     if (dirty && local && local.updatedAt > change.updatedAt) return false;
     await rawPut('projects', sanitizeProject({ ...data, id, bandId }));
     return true;
   }
   if (kind === 'annotation') {
-    if (deleted) { await rawDelete('annotations', id); return true; }
     const local = await rawGet('annotations', id);
+    if (movedAway(local)) return false;
+    if (deleted) { await rawDelete('annotations', id); return true; }
     const incoming = { ...data, bandId };
     // Si tengo marcas sin subir, fusiono; quedan en la cola para subir la fusión.
     const record = sanitizeAnnotations(dirty && local ? mergeAnnotations(local, incoming) : incoming);
@@ -431,11 +469,12 @@ export async function applyRemote(bandId, change, { fetchClip }) {
     return !!record;
   }
   if (kind === 'clip') {
-    if (deleted) { await rawDelete('clips', id); return true; }
     const local = await clips.get(id);
+    if (movedAway(local)) return false;
+    if (deleted) { await rawDelete('clips', id); return true; }
     let blob = local?.blob ?? null;
     if (!blob) { try { blob = await fetchClip(id); } catch { blob = null; } }
-    const record = sanitizeClip({ ...data, id, bandId, blob, uploaded: true });
+    const record = sanitizeClip({ ...data, id, bandId, blob, uploaded: true, remote: true });
     if (record) await rawPut('clips', record);
     return !!record;
   }
@@ -462,7 +501,7 @@ export async function serializeForSync(kind, id) {
 }
 
 /** Audios de la banda que todavía no se pudieron bajar. */
-export const clipsMissingBlob = async (bandId) => (await clips.all()).filter((c) => c.bandId === bandId && !c.blob);
+export const clipsMissingBlob = async (bandId) => (await clips.all()).filter((c) => (c.bandId ?? null) === (bandId ?? null) && !c.blob);
 
 /** Al salir de una banda (o si la borran) se borra su contenido de este dispositivo. */
 export async function purgeBand(bandId) {
@@ -472,6 +511,23 @@ export async function purgeBand(bandId) {
   }
   for (const e of await outbox.forBand(bandId)) await rawDelete('outbox', e.key);
   await rawDelete('meta', `rev:${bandId}`);
+}
+
+/**
+ * Al salir de la cuenta: lo Personal ya está guardado en la cuenta, así que se borra
+ * de este dispositivo (vuelve al entrar de nuevo). Así otra persona que use este
+ * iPad no ve tus temas ni los sube a su cuenta.
+ */
+export async function purgePersonal(serverBandId) {
+  for (const store of ['songs', 'projects', 'annotations', 'clips']) {
+    const all = await run(store, 'readonly', (s) => s.getAll());
+    for (const r of all) if (!r.bandId) await rawDelete(store, r.id);
+  }
+  for (const e of await outbox.forBand(PERSONAL)) await rawDelete('outbox', e.key);
+  if (serverBandId) {
+    await rawDelete('meta', `rev:${serverBandId}`);
+    await rawDelete('meta', `seeded:${serverBandId}`);
+  }
 }
 
 // ── Respaldos ──

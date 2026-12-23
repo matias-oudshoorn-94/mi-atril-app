@@ -2,8 +2,8 @@
 // suben los cambios pendientes (outbox) y se bajan los de los demás.
 // Corre al abrir la app, al volver a ella, al recuperar conexión, unos segundos
 // después de cada cambio local y cada 15 s mientras la app está a la vista.
-import { api, ApiError, isLoggedIn, cachedBands, cacheBand, uncacheBand, refreshBands } from './api.js';
-import { outbox, meta, serializeForSync, applyRemote, clips, clipsMissingBlob, purgeBand } from './db.js';
+import { api, ApiError, isLoggedIn, cachedBands, cacheBand, uncacheBand, refreshBands, personalBandId } from './api.js';
+import { outbox, meta, serializeForSync, applyRemote, clips, clipsMissingBlob, purgeBand, PERSONAL } from './db.js';
 import { toast } from './ui.js';
 
 const INTERVAL_MS = 15_000;
@@ -22,9 +22,13 @@ function setStatus(status) {
 
 const fetchClip = (bandId) => (clipId) => api(`bands/${bandId}/files/${clipId}`);
 
-async function syncBand(bandId) {
+/**
+ * Sincroniza una banda. Con `personal`, `bandId` es el espacio Personal de la cuenta:
+ * se sube lo Personal de este dispositivo y lo que baja queda como Personal.
+ */
+async function syncBand(bandId, { personal = false } = {}) {
   // 1) Subir los archivos de audio nuevos antes que sus datos.
-  const pending = await outbox.forBand(bandId);
+  const pending = await outbox.forBand(personal ? PERSONAL : bandId);
   for (const e of pending) {
     if (e.kind !== 'clip' || e.deleted) continue;
     const clip = await clips.get(e.id);
@@ -54,17 +58,17 @@ async function syncBand(bandId) {
       // Lo que acabo de subir vuelve en la bajada: no es un cambio nuevo para este dispositivo.
       const echo = !ch.deleted && sent.get(key) === ch.updatedAt;
       const before = echo && ch.kind === 'annotation' ? JSON.stringify(await serializeForSync('annotation', ch.id)) : null;
-      if (!(await applyRemote(bandId, ch, { fetchClip: fetchClip(bandId) }))) continue;
+      if (!(await applyRemote(bandId, ch, { fetchClip: fetchClip(bandId), personal }))) continue;
       if (!echo) changed.add(key);
       else if (before !== null && before !== JSON.stringify(await serializeForSync('annotation', ch.id))) changed.add(key);
     }
     since = res.rev;
     await meta.set(`rev:${bandId}`, since);
-    cacheBand(res.band);
+    if (!personal) cacheBand(res.band);
     if (!res.more) break;
   }
   // 4) Reintentar audios que no se pudieron bajar antes.
-  for (const c of await clipsMissingBlob(bandId)) {
+  for (const c of await clipsMissingBlob(personal ? null : bandId)) {
     try {
       await clips.markUploaded({ ...c, blob: await fetchClip(bandId)(c.id) });
       changed.add(`clip:${c.id}`);
@@ -93,6 +97,15 @@ export async function syncNow() {
         changed.add('band:' + id);
         toast(`Ya no sos parte de la banda “${names.get(id) ?? ''}”.`);
       }
+    }
+    // Lo Personal, guardado en la cuenta. La primera vez se sube todo lo que ya había acá.
+    const personalId = personalBandId();
+    if (personalId) {
+      if (!(await meta.get(`seeded:${personalId}`, false))) {
+        await outbox.seedPersonal();
+        await meta.set(`seeded:${personalId}`, true);
+      }
+      for (const key of await syncBand(personalId, { personal: true })) changed.add(key);
     }
     for (const band of cachedBands()) {
       try {

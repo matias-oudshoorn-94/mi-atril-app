@@ -28,6 +28,10 @@ const ICONS = {
   plus: 'M12 5v14M5 12h14',
   back: 'M15 18l-6-6 6-6',
   forward: 'M9 18l6-6-6-6',
+  clock: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18ZM12 7v5l3 2',
+  chevron: 'M6 9l6 6 6-6',
+  setlist: 'M9 6h11M9 12h11M9 18h7M4.5 6h.01M4.5 12h.01M4.5 18h.01',
+  key: 'M15 7a4 4 0 1 1-3.9 4.9L3 20v-3h2v-2h2l1.6-1.6A4 4 0 0 1 15 7ZM16 10h.01',
   edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
   trash: 'M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6',
   search: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14ZM21 21l-4.3-4.3',
@@ -82,6 +86,11 @@ export function icon(name, size = 22) {
 }
 
 /** Botón redondo con ícono; el label es para accesibilidad y tooltip. */
+/** Ícono con un "+" chiquito en la esquina (para botones de crear: nuevo tema, nuevo proyecto). */
+export function addIcon(name, size = 22) {
+  return h('span', { class: 'add-icon', 'aria-hidden': 'true' }, icon(name, size), h('span', { class: 'add-icon-plus' }, icon('plus', 11)));
+}
+
 export function iconButton(name, label, onclick, extraClass = '') {
   return h('button', { type: 'button', class: `icon-btn ${extraClass}`, 'aria-label': label, title: label, onclick }, icon(name));
 }
@@ -99,6 +108,54 @@ export function toolButton(name, caption, onclick, { label, cls = '', glyph, hre
 export function setCaption(btn, caption, iconName) {
   btn.querySelector('.lbl-cap').textContent = caption;
   if (iconName) btn.firstChild.replaceWith(icon(iconName, 20));
+}
+
+/**
+ * Menú desplegable debajo de `anchor`. `items`: { label, sub, icon, checked, onSelect }
+ * o 'divider'. Se cierra al elegir, al tocar afuera o con Escape.
+ */
+export function openMenu(anchor, items, { label = 'Menú' } = {}) {
+  document.querySelector('.menu-pop')?.remove();
+  const close = () => {
+    menu.remove();
+    anchor.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', onOutside, true);
+    document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('resize', close);
+    window.removeEventListener('scroll', close, true);
+  };
+  const menu = h('div', { class: 'menu-pop', role: 'menu', 'aria-label': label },
+    items.filter(Boolean).map((it) => (it === 'divider'
+      ? h('div', { class: 'menu-divider', role: 'separator' })
+      : h('button', {
+        type: 'button', class: `menu-item${it.checked ? ' is-checked' : ''}${it.accent ? ' is-accent' : ''}`,
+        role: it.checked == null ? 'menuitem' : 'menuitemradio', 'aria-checked': it.checked == null ? null : String(it.checked),
+        onclick: () => { close(); it.onSelect?.(); },
+      },
+      h('span', { class: 'menu-check', 'aria-hidden': 'true' }, it.checked ? icon('check', 16) : null),
+      it.icon && icon(it.icon, 18),
+      h('span', { class: 'menu-text' }, h('span', {}, it.label), it.sub && h('span', { class: 'menu-sub' }, it.sub))))));
+  document.body.append(menu);
+  // Debajo del botón, alineado a su borde derecho (sin salirse de la pantalla).
+  const r = anchor.getBoundingClientRect();
+  const w = menu.offsetWidth;
+  menu.style.top = `${r.bottom + 6}px`;
+  menu.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w))}px`;
+  anchor.setAttribute('aria-expanded', 'true');
+  const onOutside = (e) => { if (!menu.contains(e.target) && !anchor.contains(e.target)) close(); };
+  const onKey = (e) => {
+    const list = [...menu.querySelectorAll('.menu-item')];
+    const i = list.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); close(); anchor.focus(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length]?.focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length]?.focus(); }
+  };
+  document.addEventListener('pointerdown', onOutside, true);
+  document.addEventListener('keydown', onKey, true);
+  window.addEventListener('resize', close);
+  window.addEventListener('scroll', close, true);
+  (menu.querySelector('.menu-item.is-checked') || menu.querySelector('.menu-item'))?.focus({ preventScroll: true });
+  return close;
 }
 
 let toastTimer;

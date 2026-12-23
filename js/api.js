@@ -5,6 +5,7 @@ import { apiBase } from './env.js';
 const API = apiBase();
 const SESSION_KEY = 'mi-atril:session';
 const BANDS_KEY = 'mi-atril:bands';
+const PERSONAL_KEY = 'mi-atril:personal-band';
 
 export class ApiError extends Error {
   constructor(status, message) {
@@ -32,6 +33,9 @@ function setSession(value) {
 export function cachedBands() {
   try { return JSON.parse(localStorage.getItem(BANDS_KEY)) || []; } catch { return []; }
 }
+/** Id del espacio Personal de la cuenta en el servidor (oculto: no es una banda de verdad). */
+export const personalBandId = () => (session ? localStorage.getItem(PERSONAL_KEY) : null);
+
 export function cacheBands(list) {
   localStorage.setItem(BANDS_KEY, JSON.stringify(list));
   window.dispatchEvent(new CustomEvent('mi-atril:bands'));
@@ -80,6 +84,7 @@ export async function verifyCode(email, code) {
 export async function logout() {
   await api('auth/logout', { method: 'POST' }).catch(() => {});
   setSession(null);
+  localStorage.removeItem(PERSONAL_KEY);
   cacheBands([]);
 }
 
@@ -87,6 +92,7 @@ export async function logout() {
 export async function deleteAccount() {
   await api('me', { method: 'DELETE' });
   setSession(null);
+  localStorage.removeItem(PERSONAL_KEY);
   cacheBands([]);
 }
 
@@ -97,7 +103,8 @@ export async function updateName(name) {
 }
 
 export async function refreshBands() {
-  const { bands } = await api('bands');
+  const { bands, personalBandId: personal } = await api('bands');
+  if (personal) localStorage.setItem(PERSONAL_KEY, personal);
   cacheBands(bands);
   return bands;
 }

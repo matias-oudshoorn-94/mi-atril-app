@@ -1,12 +1,29 @@
-import { h, icon, normalizeSearch } from '../ui.js';
+import { h, icon, addIcon, normalizeSearch } from '../ui.js';
 import { songs } from '../db.js';
+import { isLoggedIn } from '../api.js';
 import { trashWithUndo } from './trash.js';
-import { chordsUsed } from '../chords.js';
+import { formatTime } from '../audio.js';
+import { artworkUrl } from '../artwork.js';
 import { homeHeader } from './home.js';
 import { currentSpace, bandName } from '../space.js';
 import { categoriesOf, artistsOf, sameCategory } from '../categories.js';
 
+const DISC_COLORS = ['#0f5c55', '#a8261a', '#b8862a', '#35587f', '#6a4a86', '#3d6b3a'];
+const hash = (str) => [...String(str)].reduce((n, c) => (n * 31 + c.codePointAt(0)) >>> 0, 7);
+const initialOf = (title) => (String(title).trim().match(/[\p{L}\p{N}]/u)?.[0] ?? '♪').toUpperCase();
+
 export const byTitle = (a, b) => a.title.localeCompare(b.title, 'es', { sensitivity: 'base' });
+
+const NUDGE_KEY = 'mi-atril:nudge-account';
+
+function saveNudge() {
+  const box = h('aside', { class: 'save-nudge' },
+    icon('user', 20),
+    h('p', {}, h('strong', {}, 'Tus temas están solo en este dispositivo. '), 'Entrá con tu mail para guardarlos en tu cuenta y no perderlos nunca (también los vas a ver en tus otros dispositivos).'),
+    h('a', { class: 'btn btn-teal btn-sm', href: '#/cuenta' }, 'Entrar'),
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Cerrar aviso', onclick: () => { localStorage.setItem(NUDGE_KEY, '1'); box.remove(); } }, icon('close', 18)));
+  return box;
+}
 
 export default async function library(root) {
   const space = currentSpace();
@@ -34,21 +51,37 @@ export default async function library(root) {
   }
 
   function card(song) {
-    const chords = chordsUsed(song.content, 5);
-    return h('div', { class: 'song-card-wrap' }, songCard(song, chords),
-      h('button', {
-        type: 'button', class: 'song-card-del', 'aria-label': `Mandar “${song.title}” a la papelera`, title: 'Mandar a la papelera',
-        onclick: () => trash(song),
-      }, icon('trash', 17)));
+    return h('div', { class: 'song-card-wrap' }, songCard(song),
+      h('div', { class: 'song-card-tools' },
+        h('a', {
+          class: 'song-card-tool', href: `#/tema/${song.id}/editar`, 'aria-label': `Editar “${song.title}”`, title: 'Editar',
+        }, icon('edit', 17)),
+        h('button', {
+          type: 'button', class: 'song-card-tool', 'aria-label': `Mandar “${song.title}” a la papelera`, title: 'Mandar a la papelera',
+          onclick: () => trash(song),
+        }, icon('trash', 17))));
   }
-  function songCard(song, chords) {
+  function songCard(song) {
+    // Cada tema es un disquito con su inicial; el color sale del título (siempre el mismo).
+    const disc = h('div', { class: 'song-card-disc', 'aria-hidden': 'true' }, h('span', {}, initialOf(song.title)));
+    disc.style.setProperty('--disc', DISC_COLORS[hash(song.title) % DISC_COLORS.length]);
+    // Si iTunes tiene la tapa del tema, va en lugar del disquito.
+    artworkUrl(song).then((url) => {
+      if (!url) return;
+      const img = h('img', { class: 'song-card-art', src: url, alt: '', width: 62, height: 62 });
+      img.addEventListener('load', () => disc.replaceWith(img), { once: true });
+    });
+    const meta = [
+      song.key && h('span', { class: 'song-card-tag is-key', title: 'Tono' }, icon('note', 13), song.key),
+      song.duration > 0 && h('span', { class: 'song-card-tag', title: 'Duración' }, icon('clock', 13), formatTime(song.duration)),
+      ...(song.categories || []).map((c) => h('span', { class: 'song-card-tag is-cat' }, c)),
+    ].filter(Boolean);
     return h('a', { class: 'song-card', href: `#/tema/${song.id}` },
-      h('div', { class: 'song-card-band' }, chords.length ? chords.join(' | ') : '♪'),
+      disc,
       h('div', { class: 'song-card-body' },
         h('h3', { class: 'song-card-title' }, song.title),
         h('p', { class: 'song-card-artist' }, song.artist || 'Artista desconocido'),
-        song.categories?.length > 0 && h('p', { class: 'song-card-cats' }, song.categories.map((c) => h('span', { class: 'song-card-cat' }, c)))),
-      song.key && h('span', { class: 'key-badge', title: 'Tono' }, song.key));
+        meta.length > 0 && h('div', { class: 'song-card-meta' }, meta)));
   }
 
   function emptyState(noSongs) {
@@ -111,10 +144,12 @@ export default async function library(root) {
     homeHeader({
       active: 'songs',
       subtitle: count,
-      action: h('a', { class: 'btn btn-red', href: '#/tema/nuevo' }, icon('plus'), h('span', { class: 'hide-sm' }, 'Nuevo tema')),
+      action: h('a', { class: 'btn btn-red', href: '#/tema/nuevo', title: 'Nuevo tema' }, addIcon('note'), h('span', { class: 'hide-sm' }, 'Nuevo tema')),
       onSpaceChange: rerender,
     }),
     h('div', { class: 'container' },
+      // Sin cuenta, los temas viven solo en este dispositivo: se avisa (se puede cerrar).
+      !isLoggedIn() && all.length > 0 && !localStorage.getItem(NUDGE_KEY) && saveNudge(),
       h('label', { class: 'search' },
         icon('search'),
         h('input', {
