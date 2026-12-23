@@ -1,12 +1,13 @@
 // Arranque y navegación. Rutas con "#": todo el ruteo vive en el navegador.
 import { h, toast } from './ui.js';
-import { requestPersistence } from './db.js';
+import { requestPersistence, songs } from './db.js';
 import library from './views/library.js';
 import editor from './views/editor.js';
 import reader from './views/reader.js';
 import projectList from './views/projects.js';
 import projectView from './views/project.js';
 import { accountView, bandView, joinView } from './views/account.js';
+import trashView from './views/trash.js';
 import { startSync } from './sync.js';
 
 const UUID = '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})';
@@ -15,6 +16,7 @@ const routes = [
   { re: /^\/tema\/nuevo$/, view: editor },
   { re: new RegExp(`^/tema/${UUID}/editar$`), view: editor, params: (m) => ({ id: m[1] }) },
   { re: new RegExp(`^/tema/${UUID}$`), view: reader, params: (m) => ({ id: m[1] }) },
+  { re: /^\/papelera$/, view: trashView },
   { re: /^\/proyectos$/, view: projectList },
   { re: new RegExp(`^/proyecto/${UUID}$`), view: projectView, params: (m) => ({ projectId: m[1] }) },
   { re: new RegExp(`^/proyecto/${UUID}/tema/${UUID}$`), view: reader, params: (m) => ({ projectId: m[1], id: m[2] }) },
@@ -93,9 +95,10 @@ async function boot() {
   try { await document.fonts.load('16px "Courier Prime"'); } catch { /* seguimos igual */ }
   render();
   requestPersistence();
+  songs.purgeTrash().catch(() => {}); // lo que lleva más de 30 días en la papelera
   startSync();
-  // La app vive empaquetada en el iPad (no hace falta service worker); en la web
-  // solo está la página para descargarla. Si quedó uno de la versión web vieja, se saca.
+  // Sin service worker (la app de iPad va empaquetada y la web siempre carga lo último).
+  // Si quedó uno de una versión web vieja, se saca.
   navigator.serviceWorker?.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
 }
 

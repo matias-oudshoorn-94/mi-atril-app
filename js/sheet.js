@@ -3,7 +3,7 @@
 import { h } from './ui.js';
 import { parseSong, tokenizeChordLine, longestLine, normalizeText } from './chords.js';
 import { resolveLine } from './parts.js';
-import { markRow } from './marks.js';
+import { markNode } from './marks.js';
 
 function renderLine(line) {
   const dataset = { i: String(line.i) };
@@ -17,26 +17,25 @@ function renderLine(line) {
 
 /**
  * Devuelve el contenido del tema como nodos para un contenedor `.sheet-body`.
- * `marks`: etiquetas del tema; cada una va en una fila arriba de su línea.
+ * `marks`: etiquetas del tema; flotan libres sobre la hoja, ubicadas respecto de su línea.
  * `onMarkClick`: si se pasa, las etiquetas son botones (en la edición).
  */
 export function renderSheet(content, { transpose = 0, marks = [], onMarkClick } = {}) {
   const stanzas = parseSong(content, { transpose });
   if (!stanzas.length) return [h('p', { class: 'sheet-empty' }, 'Todavía no hay letra. Pegala en el editor.')];
-  const lines = marks.length ? normalizeText(content).split('\n') : [];
-  const pending = marks
-    .map((m) => ({ ...m, at: resolveLine(m.line, m.lineText, lines) }))
-    .sort((a, b) => a.at - b.at || a.col - b.col);
-  // Etiquetas en líneas vacías van arriba de la siguiente línea con contenido.
-  const take = (i) => { let n = 0; while (n < pending.length && pending[n].at <= i) n++; return pending.splice(0, n); };
+  const lineEls = [];
   const nodes = stanzas.map((stanza) =>
     h('section', { class: 'stanza' },
-      stanza.map((group) => {
-        // Arriba del par acorde + letra (no entre medio), en la columna elegida.
-        const here = take(group[group.length - 1].i);
-        return h('div', { class: 'pair' }, here.length > 0 && markRow(here, onMarkClick), group.map(renderLine));
-      })));
-  if (pending.length) nodes[nodes.length - 1].lastElementChild.append(markRow(pending, onMarkClick));
+      stanza.map((group) => h('div', { class: 'pair' }, group.map((line) => { const el = renderLine(line); lineEls.push(el); return el; })))));
+  if (marks.length && lineEls.length) {
+    const lines = normalizeText(content).split('\n');
+    for (const m of marks) {
+      const at = resolveLine(m.line, m.lineText, lines);
+      // Si su línea quedó vacía (no se dibuja), va con la siguiente que tenga algo.
+      const el = lineEls.find((e) => Number(e.dataset.i) >= at) || lineEls[lineEls.length - 1];
+      el.append(markNode(m, onMarkClick));
+    }
+  }
   return nodes;
 }
 

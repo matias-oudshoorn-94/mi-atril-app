@@ -1,8 +1,12 @@
 // Etiquetas del tema ("Instrumental", "Percu suave", "Platillo"…): se ponen en la
-// edición, donde está el cursor, y se ven en el atril justo arriba de esa línea, a
-// la altura de esa columna. Viajan con el tema (las ve toda la banda) y se anclan
+// edición, donde está el cursor, y se arrastran libres a cualquier lugar de la hoja.
+// Se guardan relativas a la línea más cercana (columna y altura), así se ven en el
+// mismo lugar con cualquier tamaño de letra. Viajan con el tema (las ve toda la banda) y se anclan
 // al número y texto de línea, así siguen al texto aunque se edite.
 import { h, showDialog } from './ui.js';
+import { MARK_DY } from './db.js';
+
+const LINE = 1.28; // alto de línea de la hoja, en em
 
 export const MARK_PRESETS = ['Instrumental', 'Percu 3 tiempos', 'Percu suave', 'Platillo', 'Corte', 'Break', 'Todos', 'Baja', 'Sube', 'Fade out'];
 const RECENT_KEY = 'mi-atril:mark-labels';
@@ -53,9 +57,9 @@ export async function markDialog({ mark, where } = {}) {
 }
 
 /**
- * Arrastrar etiquetas dentro de una hoja (`.sheet-body`) para moverlas.
- * Al soltar llama a `onDrop(id, línea, columna)`: queda arriba de la línea más cercana,
- * en la columna donde quedó el borde izquierdo de la etiqueta.
+ * Arrastrar etiquetas dentro de una hoja (`.sheet-body`) a cualquier lugar.
+ * Al soltar llama a `onDrop(id, línea, columna, dy)`: la etiqueta queda donde se soltó,
+ * guardada respecto de la línea más cercana (columna en caracteres, dy en altos de línea).
  */
 export function enableMarkDrag(body, { charWidth, onDrop }) {
   let suppressClick = false;
@@ -68,17 +72,14 @@ export function enableMarkDrag(body, { charWidth, onDrop }) {
     const start = { x: e.clientX, y: e.clientY };
     const r0 = pill.getBoundingClientRect();
     let dragging = false;
-    let target = null;
     pill.setPointerCapture(e.pointerId);
-    const nearestLine = (y) => {
+    // La línea más cercana al punto (en la misma columna de la hoja si hay dos).
+    const nearestLine = (x, y) => {
       let best = null;
-      // Las etiquetas van arriba del par acorde + letra: se apunta a su primera línea.
-      for (const pair of body.querySelectorAll('.pair')) {
-        const ln = pair.querySelector('.ln[data-i]');
-        if (!ln) continue;
+      for (const ln of body.querySelectorAll('.ln[data-i]')) {
         const r = ln.getBoundingClientRect();
-        // La etiqueta va arriba de su línea: apuntamos a la línea que queda justo debajo.
-        const d = Math.abs(r.top + r.height / 2 - (y + r.height));
+        const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+        const d = Math.abs(r.top + r.height / 2 - y) + dx * 4;
         if (!best || d < best.d) best = { ln, r, d };
       }
       return best;
@@ -90,28 +91,25 @@ export function enableMarkDrag(body, { charWidth, onDrop }) {
       dragging = true;
       pill.classList.add('is-dragging');
       pill.style.transform = `translate(${dx}px, ${dy}px)`;
-      const next = nearestLine(r0.top + r0.height / 2 + dy);
-      if (next?.ln !== target?.ln) {
-        target?.ln.classList.remove('mark-drop');
-        next?.ln.classList.add('mark-drop');
-      }
-      target = next;
     };
     const end = (ev) => {
       pill.removeEventListener('pointermove', move);
       pill.removeEventListener('pointerup', end);
       pill.removeEventListener('pointercancel', end);
-      target?.ln.classList.remove('mark-drop');
       if (!dragging) return;
       suppressClick = true;
       setTimeout(() => { suppressClick = false; }, 300);
       pill.classList.remove('is-dragging');
       pill.style.transform = '';
-      if (ev.type === 'pointercancel' || !target) return;
+      if (ev.type === 'pointercancel') return;
       const left = r0.left + (ev.clientX - start.x);
-      const cw = charWidth(target.ln);
-      const col = Math.max(0, Math.min(500, Math.round((left - target.r.left) / cw)));
-      onDrop(pill.dataset.markId, Number(target.ln.dataset.i), col);
+      const top = r0.top + (ev.clientY - start.y);
+      const target = nearestLine(left, top + r0.height / 2);
+      if (!target) return;
+      const em = parseFloat(getComputedStyle(target.ln).fontSize) || 16;
+      const col = Math.max(0, Math.min(500, (left - target.r.left) / charWidth(target.ln)));
+      const dyLines = Math.max(-6, Math.min(6, (top - target.r.top) / (em * LINE)));
+      onDrop(pill.dataset.markId, Number(target.ln.dataset.i), col, dyLines);
     };
     pill.addEventListener('pointermove', move);
     pill.addEventListener('pointerup', end);
@@ -119,14 +117,13 @@ export function enableMarkDrag(body, { charWidth, onDrop }) {
   });
 }
 
-/** Fila con las etiquetas que van arriba de una línea (posicionadas por columna). */
-export function markRow(marks, onMarkClick) {
-  return h('div', { class: 'mark-row' }, marks.map((m) => {
-    const pill = onMarkClick
-      ? h('button', { type: 'button', class: 'mark', title: 'Tocá para editarla, arrastrala para moverla', dataset: { markId: m.id }, onclick: (e) => { e.stopPropagation(); onMarkClick(m); } }, m.label)
-      : h('span', { class: 'mark' }, m.label);
-    const at = h('span', { class: 'mark-at' }, pill);
-    at.style.left = `${m.col}ch`;
-    return at;
-  }));
+/** Una etiqueta, ubicada libre respecto de su línea (columna en caracteres, altura en líneas). */
+export function markNode(m, onMarkClick) {
+  const pill = onMarkClick
+    ? h('button', { type: 'button', class: 'mark', title: 'Tocá para editarla, arrastrala para moverla', dataset: { markId: m.id }, onclick: (e) => { e.stopPropagation(); onMarkClick(m); } }, m.label)
+    : h('span', { class: 'mark' }, m.label);
+  const at = h('span', { class: 'mark-at' }, pill);
+  at.style.left = `${m.col}ch`;
+  at.style.top = `${(m.dy ?? MARK_DY) * LINE}em`;
+  return at;
 }

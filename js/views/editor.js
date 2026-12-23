@@ -8,6 +8,7 @@ import { resolveLine, partDialog, renderParts } from '../parts.js';
 import { musicianDialog, freeColor } from '../musicians.js';
 import { markDialog, enableMarkDrag } from '../marks.js';
 import { categoryField, categoriesOf } from '../categories.js';
+import { confirmTrash } from './trash.js';
 import { canRecord, recordDialog, playButton, stopPlayback, formatTime } from '../audio.js';
 
 const PLACEHOLDER = `Pegá acá la letra con acordes, por ejemplo:
@@ -20,6 +21,7 @@ entonces te he buscado entre sueños`;
 export default async function editor(root, { id } = {}) {
   const existing = id ? await songs.get(id) : null;
   if (id && !existing) { toast('Ese tema no existe.'); location.replace('#/'); return; }
+  if (existing?.deletedAt) { toast('Ese tema está en la papelera.'); location.replace('#/papelera'); return; }
 
   const song = existing ? structuredClone(existing) : { id: crypto.randomUUID(), title: '', artist: '', key: '', content: '', bandId: currentSpace() };
   let dirty = false;
@@ -40,6 +42,11 @@ export default async function editor(root, { id } = {}) {
   const title = h('input', { class: 'field-input', value: song.title, placeholder: 'Ej: Lomas de Santa María', maxlength: 120, autocomplete: 'off', oninput: markDirty });
   const artist = h('input', { class: 'field-input', value: song.artist, placeholder: 'Ej: Las Pastillas del Abuelo', maxlength: 120, autocomplete: 'off', oninput: markDirty });
   const key = h('input', { class: 'field-input', value: song.key, placeholder: 'Ej: E', maxlength: 12, autocomplete: 'off', autocapitalize: 'off', oninput: markDirty });
+  // Cuánto dura el tema: el desplazamiento automático recorre la hoja en ese tiempo.
+  const duration = h('input', {
+    class: 'field-input', value: song.duration ? formatTime(song.duration) : '', placeholder: 'Ej: 3:30', maxlength: 6,
+    autocomplete: 'off', inputmode: 'numeric', title: 'Minutos:segundos. La hoja se desplaza sola en ese tiempo.', oninput: markDirty,
+  });
 
   const preview = h('div', { class: 'sheet-body' });
   const previewLayer = h('div', { class: 'parts-layer', 'aria-hidden': 'true' });
@@ -186,9 +193,9 @@ export default async function editor(root, { id } = {}) {
   if (existing) {
     enableMarkDrag(preview, {
       charWidth: (ln) => (parseFloat(getComputedStyle(ln).fontSize) || 14) * monoCharRatio(),
-      onDrop: (id, line, col) => {
+      onDrop: (id, line, col, dy) => {
         const lines = currentLines();
-        marks = marks.map((m) => (m.id === id ? { ...m, line, lineText: lines[line] ?? '', col } : m));
+        marks = marks.map((m) => (m.id === id ? { ...m, line, lineText: lines[line] ?? '', col, dy } : m));
         markDirty();
         updatePreview();
       },
@@ -342,6 +349,8 @@ export default async function editor(root, { id } = {}) {
 
   async function save() {
     if (!title.value.trim()) { title.focus(); return toast('Ponele un nombre al tema.'); }
+    const seconds = parseDuration(duration.value);
+    if (seconds == null) { duration.focus(); return toast('Escribí la duración como minutos:segundos, por ejemplo 3:30.'); }
     const saved = await songs.put({
       ...song,
       title: title.value,
@@ -352,6 +361,7 @@ export default async function editor(root, { id } = {}) {
       parts,
       marks,
       categories,
+      duration: seconds,
       updatedAt: Date.now(),
     });
     if (!existing && !savedOnce && saved.bandId) {
@@ -364,14 +374,10 @@ export default async function editor(root, { id } = {}) {
   }
 
   async function remove() {
-    const msg = existing.bandId
-      ? `¿Borrar “${existing.title}” de la banda ${bandName(existing.bandId)}? Se borra para todos los músicos y no se puede deshacer.`
-      : `¿Borrar “${existing.title}”? No se puede deshacer.`;
-    const ok = await confirmDialog(msg, { ok: 'Borrar', danger: true });
-    if (!ok) return;
-    await songs.delete(existing.id); // borra también sus marcas y audios
+    if (!(await confirmTrash(existing))) return;
+    await songs.trash(existing.id); // queda 30 días en la papelera, con sus marcas y audios
     dirty = false;
-    toast('Tema borrado.');
+    toast('Tema enviado a la papelera.');
     location.hash = '#/';
   }
 
@@ -422,7 +428,8 @@ export default async function editor(root, { id } = {}) {
       h('div', { class: 'fields' },
         field('Tema', title),
         field('Artista', artist),
-        field('Tono', key)),
+        field('Tono', key),
+        field('Duración', duration)),
       categoriesField,
       spaceRow,
       tabs,
@@ -473,3 +480,13 @@ export default async function editor(root, { id } = {}) {
 }
 
 function append(el, ...children) { el.append(...children); return el; }
+
+/** "3:30" → 210 segundos; "3" → 180. Vacío → 0 (sin tiempo). Inválido → null. */
+export function parseDuration(value) {
+  const v = String(value ?? '').trim().replace(/[.,']/g, ':');
+  if (!v) return 0;
+  const m = /^(\d{1,2})(?::([0-5]?\d))?$/.exec(v);
+  if (!m) return null;
+  const total = Number(m[1]) * 60 + Number(m[2] || 0);
+  return total > 0 && total <= 3600 ? total : null;
+}

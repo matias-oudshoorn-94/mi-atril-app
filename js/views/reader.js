@@ -4,7 +4,7 @@ import { transposeChord, isChord, longestLine, normalizeText, classifyLine } fro
 import { renderParts, partDialog, resolveLine, expandRange, stanzaRange } from '../parts.js';
 import { renderSheet, fitFontSize, monoCharRatio } from '../sheet.js';
 import { createInkLayer, PEN_COLORS, HL_COLORS, PEN_SIZES } from '../ink.js';
-import { playButton, stopPlayback } from '../audio.js';
+import { playButton, stopPlayback, formatTime } from '../audio.js';
 import { voiceSupported, createMatcher, createListener } from '../follow.js';
 import { isNative } from '../env.js';
 
@@ -41,6 +41,7 @@ function loadInkPrefs() {
 export default async function reader(root, { id, projectId }) {
   const song = await songs.get(id);
   if (!song) { toast('Ese tema no existe.'); location.replace('#/'); return; }
+  if (song.deletedAt) { toast('Ese tema está en la papelera.'); location.replace('#/papelera'); return; }
 
   // ── Contexto de proyecto: lista de temas, músicos y su capa de anotaciones ──
   const project = projectId ? await projects.get(projectId) : null;
@@ -48,7 +49,7 @@ export default async function reader(root, { id, projectId }) {
   const LAYER = project ? project.id : 'personal';
   const musicians = project?.musicians ?? [];
   const musicianById = new Map(musicians.map((m) => [m.id, m]));
-  const setIds = project ? (await Promise.all(project.songIds.map((sid) => songs.get(sid)))).filter(Boolean).map((s) => s.id) : [];
+  const setIds = project ? (await Promise.all(project.songIds.map((sid) => songs.get(sid)))).filter((s) => s && !s.deletedAt).map((s) => s.id) : [];
   const position = setIds.indexOf(song.id);
   const songHref = (sid) => `#/proyecto/${project.id}/tema/${sid}`;
   const prevHref = position > 0 ? songHref(setIds[position - 1]) : null;
@@ -67,7 +68,7 @@ export default async function reader(root, { id, projectId }) {
   const seenStrokes = new Set((saved.strokes || []).map((s) => s.id));
   const seenParts = new Set((saved.parts || []).map((p) => p.id));
 
-  const view = { fontSize: null, columns: 1, transpose: 0, scrollSpeed: 6, ...song.view };
+  const view = { fontSize: null, columns: 1, transpose: 0, scrollSpeed: 6, scrollMode: 'time', ...song.view };
   let songClips = await clips.forSong(song.id);
   const lines = normalizeText(song.content).split('\n');
   let theme = localStorage.getItem(THEME_KEY) || 'paper';
@@ -463,23 +464,35 @@ export default async function reader(root, { id, projectId }) {
     saveTimer = setTimeout(() => { saveTimer = null; saveView(); }, 400);
   }
 
-  // ── Desplazamiento automático: por velocidad o siguiendo la voz ──
+  // ── Desplazamiento automático: en el tiempo del tema, por velocidad o siguiendo la voz ──
+  // Con tiempo (ej. 3:30) la hoja entera se recorre en ese tiempo, a ritmo parejo.
+  let duration = song.duration || 0;
   let scrolling = false;
   let scrollRaf = 0;
   let lastT = 0;
   let carry = 0;
   const playBtn = h('button', { type: 'button', class: 'icon-btn scroll-play', 'aria-label': 'Empezar a desplazar', onclick: () => setScrolling(!scrolling) }, icon('play'));
   const speedLabel = h('span', { class: 'speed-label' });
+  const timeLabel = h('span', { class: 'speed-label time-label' });
+  const modeBtn = (mode, label) => h('button', { type: 'button', class: 'mode-btn', 'aria-pressed': 'false', dataset: { mode }, onclick: () => setMode(mode) }, label);
+  const modeSwitch = h('div', { class: 'mode-switch', role: 'group', 'aria-label': 'Desplazar según' }, modeBtn('time', 'Tiempo'), modeBtn('speed', 'Velocidad'));
+  const speedGroup = h('div', { class: 'control-group' },
+    h('button', { type: 'button', class: 'icon-btn text-btn', 'aria-label': 'Más lento', onclick: () => setSpeed(view.scrollSpeed - 1) }, '−'),
+    speedLabel,
+    h('button', { type: 'button', class: 'icon-btn text-btn', 'aria-label': 'Más rápido', onclick: () => setSpeed(view.scrollSpeed + 1) }, '+'));
+  const timeGroup = h('div', { class: 'control-group' },
+    h('button', { type: 'button', class: 'icon-btn text-btn', 'aria-label': 'Menos tiempo (5 segundos)', onclick: () => setDuration(duration - 5) }, '−'),
+    timeLabel,
+    h('button', { type: 'button', class: 'icon-btn text-btn', 'aria-label': 'Más tiempo (5 segundos)', onclick: () => setDuration(duration + 5) }, '+'));
   const voiceBtn = voiceSupported() && h('button', {
     type: 'button', class: 'btn btn-ghost btn-sm voice-btn', 'aria-pressed': 'false',
     title: 'Experimental: la hoja sigue lo que cantás', onclick: () => setVoice(!listener.active),
   }, icon('mic', 16), 'Seguir mi voz');
   const scrollPanel = h('div', { class: 'scroll-panel', hidden: true, role: 'toolbar', 'aria-label': 'Desplazamiento automático' },
     playBtn,
-    h('div', { class: 'control-group' },
-      h('button', { type: 'button', class: 'icon-btn text-btn', 'aria-label': 'Más lento', onclick: () => setSpeed(view.scrollSpeed - 1) }, '−'),
-      speedLabel,
-      h('button', { type: 'button', class: 'icon-btn text-btn', 'aria-label': 'Más rápido', onclick: () => setSpeed(view.scrollSpeed + 1) }, '+')),
+    modeSwitch,
+    timeGroup,
+    speedGroup,
     voiceBtn,
     iconButton('close', 'Cerrar', () => { setScrolling(false); setVoice(false); scrollPanel.hidden = true; }));
 
@@ -487,6 +500,33 @@ export default async function reader(root, { id, projectId }) {
     view.scrollSpeed = Math.min(20, Math.max(1, level));
     speedLabel.textContent = `Velocidad ${view.scrollSpeed}`;
     persist();
+  }
+  const maxScroll = () => Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+  const timeMode = () => view.scrollMode === 'time' && duration > 0;
+  function setMode(mode, { save = true } = {}) {
+    if (save) view.scrollMode = mode;
+    if (mode === 'time' && !duration) setDuration(180, { quiet: true }); // sin tiempo cargado: arranca en 3:00
+    for (const b of modeSwitch.children) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+    timeGroup.hidden = mode !== 'time';
+    speedGroup.hidden = mode === 'time';
+    paintTime();
+    if (save) persist();
+  }
+  // Lo que falta, al ritmo del tema: se ve cuánto queda mientras se desplaza.
+  function paintTime() {
+    if (!duration) { timeLabel.textContent = 'Sin tiempo'; return; }
+    const left = Math.round(duration * (1 - Math.min(1, window.scrollY / maxScroll())));
+    timeLabel.textContent = scrolling || window.scrollY > 2 ? `${formatTime(left)} de ${formatTime(duration)}` : `Tiempo ${formatTime(duration)}`;
+  }
+  // El tiempo es del tema (lo ve toda la banda): se guarda con él, sin apurar.
+  let durationTimer;
+  function setDuration(seconds, { quiet = false } = {}) {
+    duration = Math.min(3600, Math.max(5, Math.round(seconds)));
+    paintTime();
+    clearTimeout(durationTimer);
+    durationTimer = setTimeout(() => songs.get(song.id)
+      .then((cur) => cur && cur.duration !== duration && songs.put({ ...cur, duration, updatedAt: Date.now() }))
+      .catch(() => {}), quiet ? 0 : 800);
   }
   function toggleScrollPanel() {
     scrollPanel.hidden = !scrollPanel.hidden;
@@ -496,11 +536,13 @@ export default async function reader(root, { id, projectId }) {
     if (!scrolling) return;
     const dt = Math.min(0.1, (t - (lastT || t)) / 1000);
     lastT = t;
-    // Velocidad 1..20 → 0.06..1.2 líneas de letra por segundo, proporcional al tamaño.
-    carry += view.scrollSpeed * 0.06 * currentSize * dt;
+    // Con tiempo: la hoja entera en la duración del tema. Si no, velocidad 1..20 →
+    // 0.06..1.2 líneas de letra por segundo, proporcional al tamaño.
+    carry += timeMode() ? (maxScroll() / duration) * dt : view.scrollSpeed * 0.06 * currentSize * dt;
     const step = Math.floor(carry);
     if (step >= 1) { window.scrollBy(0, step); carry -= step; }
     const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+    if (timeMode()) paintTime();
     if (atBottom) { setScrolling(false); return; }
     scrollRaf = requestAnimationFrame(frame);
   }
@@ -509,8 +551,11 @@ export default async function reader(root, { id, projectId }) {
     cancelAnimationFrame(scrollRaf);
     playBtn.replaceChildren(icon(on ? 'pause' : 'play'));
     playBtn.setAttribute('aria-label', on ? 'Pausar' : 'Empezar a desplazar');
+    paintTime();
     if (on) {
       if (listener.active) setVoice(false);
+      // Al final de la hoja, darle play vuelve a empezar desde arriba.
+      if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2) window.scrollTo(0, 0);
       lastT = 0;
       carry = 0;
       scrollRaf = requestAnimationFrame(frame);
@@ -568,6 +613,8 @@ export default async function reader(root, { id, projectId }) {
   window.addEventListener('touchend', onManualScroll, { passive: true });
   window.addEventListener('wheel', onManualScroll, { passive: true });
   setSpeed(view.scrollSpeed);
+  // Sin tiempo cargado arranca por velocidad (sin cambiar la preferencia guardada).
+  setMode(duration ? view.scrollMode : 'speed', { save: false });
   stage.append(scrollPanel);
 
   // ── Pantalla siempre encendida mientras se lee ──
@@ -623,7 +670,8 @@ export default async function reader(root, { id, projectId }) {
   async function onRemote(changed) {
     if (song.bandId && changed.has('band:' + song.bandId)) { location.replace('#/'); return null; } // me sacaron de la banda
     if (changed.has(`song:${song.id}`)) {
-      if (!(await songs.get(song.id))) { toast('Este tema se borró en la banda.'); location.replace(project ? `#/proyecto/${project.id}` : '#/'); return null; }
+      const fresh = await songs.get(song.id);
+      if (!fresh || fresh.deletedAt) { toast(fresh ? 'Mandaron este tema a la papelera.' : 'Este tema se borró en la banda.'); location.replace(project ? `#/proyecto/${project.id}` : '#/'); return null; }
       // Se vuelve a abrir el tema con la letra nueva, salvo que esté marcando o desplazándose.
       if (!annotating && !scrolling) return 'rerender';
     }

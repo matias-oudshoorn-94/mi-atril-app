@@ -175,7 +175,7 @@ button, input, textarea { font: inherit; color: inherit; }
 .empty-search { color: var(--cream-dim); grid-column: 1 / -1; text-align: center; padding: 2rem 0; }
 
 /* ───────── Editor ───────── */
-.fields { display: grid; grid-template-columns: 2fr 2fr 1fr; gap: .9rem; margin-bottom: 1rem; }
+.fields { display: grid; grid-template-columns: 2fr 2fr 1fr 1fr; gap: .9rem; margin-bottom: 1rem; }
 .field { display: flex; flex-direction: column; gap: .35rem; min-width: 0; }
 .field-label { font-size: .8rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--cream-dim); }
 .field-input {
@@ -563,6 +563,14 @@ button, input, textarea { font: inherit; color: inherit; }
 .scroll-play { background: var(--red); }
 .scroll-play:hover { background: var(--red-2); }
 .speed-label { min-width: 6.5rem; text-align: center; font-size: .85rem; font-weight: 600; color: var(--cream-2); }
+.time-label { min-width: 8.5rem; font-variant-numeric: tabular-nums; }
+.control-group[hidden] { display: none; }
+.mode-switch { display: inline-flex; padding: 2px; border-radius: 999px; background: rgb(239 220 176 / .08); }
+.mode-btn {
+  min-height: 36px; padding: 0 .8rem; border: 0; border-radius: 999px; background: transparent;
+  color: var(--cream-dim); font: inherit; font-size: .82rem; font-weight: 700; cursor: pointer;
+}
+.mode-btn[aria-pressed='true'] { background: var(--teal); color: var(--cream); }
 .voice-btn.is-listening { background: var(--red); border-color: var(--cream-2); animation: rec-pulse-btn 1.6s infinite; }
 @keyframes rec-pulse-btn { 50% { filter: brightness(1.25); } }
 .ln.is-current { box-shadow: -.5em 0 0 -.2em var(--chord); }
@@ -664,10 +672,11 @@ a.space-switch { padding-right: .9rem; }
 .parts-list-head { margin: 1rem 0 .5rem; font-size: .8rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
 
 /* ───────── Etiquetas sueltas ("Platillo", "Percu suave"…) ───────── */
-.mark-row { position: relative; height: 1.45em; }
-.mark-at { position: absolute; bottom: .15em; white-space: nowrap; }
+.sheet-body .ln { position: relative; }
+/* Flotan libres sobre la hoja: no ocupan lugar ni corren el texto. */
+.mark-at { position: absolute; z-index: 2; display: block; line-height: 1; white-space: nowrap; }
 .mark {
-  display: inline-block; padding: .2em .7em; border: 0; border-radius: 999px;
+  display: block; padding: .2em .7em; border: 0; border-radius: 999px;
   background: var(--paper-ink); color: var(--paper);
   font-family: var(--font-ui); font-size: .62em; font-weight: 700; letter-spacing: .03em; line-height: 1.3;
   box-shadow: 0 1px 2px rgb(0 0 0 / .2);
@@ -676,7 +685,6 @@ button.mark { cursor: pointer; }
 button.mark:hover { background: var(--section); }
 button.mark { touch-action: none; user-select: none; -webkit-user-select: none; }
 .mark.is-dragging { position: relative; z-index: 5; cursor: grabbing; box-shadow: 0 6px 16px rgb(0 0 0 / .35); }
-.sheet-body .ln.mark-drop { box-shadow: inset 0 2px 0 var(--section); }
 
 /* ───────── Categorías ───────── */
 .lib-filters { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin: -.4rem 0 1.25rem; }
@@ -700,3 +708,28 @@ button.mark { touch-action: none; user-select: none; -webkit-user-select: none; 
 .cat-suggest { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .45rem; }
 .cat-suggest:empty { display: none; }
 .chip-sm { min-height: 30px; padding: .15rem .7rem; font-size: .85rem; }
+
+/* ───────── Borrar temas y papelera ───────── */
+.song-card-wrap { position: relative; display: flex; }
+.song-card-wrap > .song-card { flex: 1; min-width: 0; }
+.song-card-del {
+  position: absolute; top: .3rem; right: .35rem; z-index: 2;
+  display: grid; place-items: center; width: 34px; height: 30px; padding: 0;
+  border: 0; border-radius: 999px; background: transparent; color: var(--cream);
+  opacity: .75; cursor: pointer;
+}
+.song-card-del:hover, .song-card-del:focus-visible { opacity: 1; background: rgb(0 0 0 / .25); }
+.song-card-wrap .song-card-band { padding-right: 2.6rem; }
+.lib-foot { display: flex; justify-content: center; margin: 1.5rem 0 1rem; }
+.trash-hint { margin: 0 0 1rem; }
+.trash-list { display: flex; flex-direction: column; gap: .6rem; }
+.trash-row {
+  display: flex; align-items: center; gap: 1rem; padding: .75rem .9rem;
+  border-radius: var(--radius); background: linear-gradient(170deg, #f5e6c2, #e8d1a0); color: var(--ink);
+  border-left: 6px solid var(--red);
+}
+.trash-info { flex: 1; min-width: 0; }
+.trash-title { margin: 0 0 .15rem; font-size: 1.05rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trash-meta { margin: 0; font-size: .85rem; color: #6b5640; }
+.trash-actions { display: flex; align-items: center; gap: .4rem; }
+.trash-row .icon-btn-danger { color: var(--red); }

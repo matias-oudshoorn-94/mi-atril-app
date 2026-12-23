@@ -74,9 +74,13 @@ export function renderParts(layerEl, parts, { boxes, lines, musicianById, filter
       let tagged = false;
       for (let i = from; i <= to; i++) {
         const el = root?.querySelector(`.ln-lyric[data-i="${i}"]`);
-        if (!el || !el.textContent.trim()) continue;
+        // Solo el texto de la línea, sin las etiquetas que flotan adentro.
+        if (!el) continue;
+        const textNodes = [...el.childNodes].filter((n) => !n.classList?.contains('mark-at'));
+        if (!textNodes.some((n) => n.textContent.trim())) continue;
         const range = document.createRange();
-        range.selectNodeContents(el);
+        range.setStart(el, 0);
+        range.setEnd(el, textNodes.length);
         const rects = [...range.getClientRects()].filter((r) => r.width > 0);
         for (const r of rects) {
           colors.forEach((c, k) => {

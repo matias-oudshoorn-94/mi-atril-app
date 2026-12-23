@@ -102,22 +102,34 @@ export function sanitizeSong(input = {}) {
     parts: (Array.isArray(input.parts) ? input.parts : []).slice(0, 300).map(sanitizePart).filter(Boolean),
     // Etiquetas sueltas ("Platillo", "Percu suave"…) ancladas a una línea y columna.
     marks: (Array.isArray(input.marks) ? input.marks : []).slice(0, 300).map(sanitizeMark).filter(Boolean),
+    // Duración del tema en segundos (0 = sin tiempo): el desplazamiento automático la usa.
+    duration: clampInt(input.duration, 0, 3600, 0),
+    // En la papelera desde esta fecha (se borra del todo a los 30 días). null = activo.
+    deletedAt: Number.isFinite(input.deletedAt) && input.deletedAt > 0 ? input.deletedAt : null,
     // Preferencias de lectura de ESTE dispositivo: no se sincronizan.
     view: {
       fontSize: view.fontSize == null ? null : clampInt(view.fontSize, 10, 64, null),
       columns: clampInt(view.columns, 1, 2, 1),
       transpose: clampInt(view.transpose, -11, 11, 0),
       scrollSpeed: clampInt(view.scrollSpeed, 1, 20, 6),
+      scrollMode: view.scrollMode === 'speed' ? 'speed' : 'time',
     },
     createdAt: Number.isFinite(input.createdAt) ? input.createdAt : now,
     updatedAt: Number.isFinite(input.updatedAt) ? input.updatedAt : now,
   };
 }
 
+export const TRASH_DAYS = 30;
+const DAY = 24 * 60 * 60 * 1000;
+
 export const songs = {
   all: () => run('songs', 'readonly', (s) => s.getAll()),
-  /** Temas de un espacio: personal (bandId null) o una banda. */
-  inSpace: async (bandId) => (await songs.all()).filter((s) => (s.bandId ?? null) === (bandId ?? null)),
+  /** Temas de un espacio: personal (bandId null) o una banda. Sin los de la papelera. */
+  inSpace: async (bandId) => (await songs.all()).filter((s) => (s.bandId ?? null) === (bandId ?? null) && !s.deletedAt),
+  /** Temas en la papelera de un espacio, el último borrado primero. */
+  trashed: async (bandId) => (await songs.all())
+    .filter((s) => (s.bandId ?? null) === (bandId ?? null) && s.deletedAt)
+    .sort((a, b) => b.deletedAt - a.deletedAt),
   get: (id) => rawGet('songs', id),
   /** `local: true` guarda sin sincronizar (por ejemplo, el tamaño de letra elegido). */
   put: async (song, { local = false } = {}) => {
@@ -126,7 +138,24 @@ export const songs = {
     if (!local) await markDirty('song', clean.id, clean.bandId);
     return clean;
   },
-  /** Borra el tema con sus anotaciones y audios. */
+  /** Lo manda a la papelera (en una banda, para todos). Se puede restaurar 30 días. */
+  async trash(id) {
+    const song = await songs.get(id);
+    if (!song || song.deletedAt) return song;
+    const now = Date.now();
+    return songs.put({ ...song, deletedAt: now, updatedAt: now });
+  },
+  async restore(id) {
+    const song = await songs.get(id);
+    if (!song?.deletedAt) return song;
+    return songs.put({ ...song, deletedAt: null, updatedAt: Date.now() });
+  },
+  /** Borra del todo los temas que llevan más de 30 días en la papelera. */
+  async purgeTrash() {
+    const limit = Date.now() - TRASH_DAYS * DAY;
+    for (const s of await songs.all()) if (s.deletedAt && s.deletedAt < limit) await songs.delete(s.id);
+  },
+  /** Borra el tema para siempre, con sus anotaciones y audios. */
   async delete(id) {
     const song = await songs.get(id);
     await rawDelete('songs', id);
@@ -168,12 +197,17 @@ function cleanCategories(list) {
   return out.slice(0, 12);
 }
 
+/** Altura por defecto de una etiqueta: justo arriba de su línea. */
+export const MARK_DY = -0.95;
+
 function sanitizeMark(m) {
   if (!m) return null;
   const line = clampInt(m.line, 0, 100_000, null);
   const label = str(m.label, 40).trim();
   if (line == null || !label) return null;
-  return { id: str(m.id, 64) || crypto.randomUUID(), line, lineText: str(m.lineText, 1000), col: clampInt(m.col, 0, 500, 0), label };
+  // col (caracteres) y dy (alto de línea, negativo = más arriba) la ubican libre respecto de su línea.
+  const num = (v, min, max, def) => (Number.isFinite(v) ? Math.round(Math.min(max, Math.max(min, v)) * 100) / 100 : def);
+  return { id: str(m.id, 64) || crypto.randomUUID(), line, lineText: str(m.lineText, 1000), col: num(m.col, 0, 500, 0), dy: num(m.dy, -6, 6, MARK_DY), label };
 }
 
 function sanitizePart(p) {

@@ -40,7 +40,7 @@ js/sync.js             sincronización con las bandas (sube la cola, baja lo nue
 js/space.js            espacio de trabajo actual: Personal o una banda
 js/files.js            compartir (AirDrop, WhatsApp…) e importar archivos
 js/ui.js               helpers de interfaz
-js/views/              pantallas: temas, proyectos, proyecto, editor, lectura, cuenta y banda
+js/views/              pantallas: temas, papelera, proyectos, proyecto, editor, lectura, cuenta y banda
 assets/                logo, íconos y fuentes (Lobster, Roboto Slab, Courier Prime)
 api/                   API PHP 8.1+ (sin dependencias): cuentas, bandas, sincronización, audios
 api/schema.sql         tablas MySQL/MariaDB (se crean solas en el primer pedido)
