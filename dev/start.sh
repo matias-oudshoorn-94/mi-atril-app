@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Levanta Mi Atril completo en tu compu: app + API PHP + base MariaDB (Docker).
-#   dev/start.sh          → abrí http://localhost:8080/app.html   (Ctrl+C para cortar)
+#   dev/start.sh          → abrí http://localhost:8080   (Ctrl+C para cortar)
 #   dev/start.sh --lan    → también accesible desde otros equipos de tu red
 # Los datos de la base quedan guardados entre corridas (volumen de Docker).
 # Los códigos para entrar no se mandan por mail: mirálos con dev/codigo.sh
@@ -49,8 +49,8 @@ done
 echo " lista."
 
 echo
-echo "  Mi Atril local →  http://localhost:8080/app.html   (la página web: http://localhost:8080)"
-[ "$HOST" = 0.0.0.0 ] && echo "  En tu red       →  http://$(hostname -I | awk '{print $1}'):8080/app.html  (ver README: el iPad necesita HTTPS para algunas cosas)"
+echo "  Mi Atril local →  http://localhost:8080"
+[ "$HOST" = 0.0.0.0 ] && echo "  En tu red       →  http://$(hostname -I | awk '{print $1}'):8080  (ver README: el iPad necesita HTTPS para algunas cosas)"
 echo "  Códigos de ingreso →  dev/codigo.sh   ·   Cuenta de revisión: revision@local.test / 111111"
 echo "  Cortar: Ctrl+C   ·   Apagar la base: dev/stop.sh"
 echo

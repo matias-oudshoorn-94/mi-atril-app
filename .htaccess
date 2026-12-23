@@ -1,13 +1,12 @@
-# Sitio de Mi Atril en Hostinger: página para descargar la app + la API. Forzar HTTPS.
+# Sitio de Mi Atril en Hostinger: la app web + la API. Forzar HTTPS.
 Options -Indexes
 RewriteEngine On
 RewriteCond %{HTTPS} !=on
 RewriteCond %{HTTP:X-Forwarded-Proto} !https
 RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
 
-# No publicar archivos del repo que no son parte del sitio. La app (app.html) va solo
-# empaquetada en el iPad: en la web está únicamente la página para descargarla.
-RewriteRule ^(app\.html|codemagic\.yaml|\.git|\.gitignore|README\.md|logo\.png|dev/|native/|\.github/|mi-atril-config\.php) - [F,L]
+# No publicar archivos del repo que no son parte del sitio.
+RewriteRule ^(codemagic\.yaml|\.git|\.gitignore|README\.md|logo\.png|dev/|native/|\.github/|mi-atril-config\.php) - [F,L]
 
 <IfModule mod_headers.c>
   Header always set X-Content-Type-Options "nosniff"

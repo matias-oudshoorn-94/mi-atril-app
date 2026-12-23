@@ -16,14 +16,13 @@ funciona también en iPhone y en la compu.
   de los músicos se fusionan (no se pisan); en lo demás gana la última edición. El espacio
   "Personal" y las marcas personales nunca salen del dispositivo.
 - **Offline**: la app va empaquetada en el iPad (Capacitor); se puede tocar sin wifi.
-- **La web** (appmiatril.com.ar) es solo una página para descargar la app, más la API.
-  La app es `app.html`: se empaqueta para iOS y el servidor no la publica.
+- **La web** (appmiatril.com.ar) es la misma app completa, desde cualquier navegador
+  (bandas, temas, proyectos…), más la API. El mismo `index.html` se empaqueta para iOS.
 - **Seguridad**: Content-Security-Policy estricta (solo recursos propios), sin scripts de
   terceros, fuentes servidas localmente y el texto del usuario se inserta siempre como texto.
 
 ```
-index.html             página web: descargar la app del App Store (css/landing.css, js/landing.js)
-app.html               entrada de la app (en el paquete de iOS pasa a ser index.html)
+index.html             entrada de la app (web y paquete de iOS)
 manifest.webmanifest   nombre e íconos de la app
 sw.js                  da de baja el service worker de la versión web vieja
 css/app.css            estilos (paleta y tipografías del logo)
@@ -55,7 +54,7 @@ dev/router.php         servidor local que imita el hosting
 Necesitás PHP 8.1+ (con `pdo_mysql`) y Docker. Un solo comando levanta todo —app, API y base—:
 
 ```sh
-dev/start.sh            # abrí http://localhost:8080/app.html  (Ctrl+C para cortar)
+dev/start.sh            # abrí http://localhost:8080  (Ctrl+C para cortar)
 dev/codigo.sh           # muestra el código para entrar (en local no se mandan mails)
 dev/stop.sh             # apaga la base (los datos quedan para la próxima)
 dev/stop.sh --reset     # apaga y BORRA los datos locales
@@ -64,12 +63,11 @@ dev/stop.sh --reset     # apaga y BORRA los datos locales
 - La configuración local se genera sola en `dev/.local/` (no va al repo).
 - En local no hay service worker: cada recarga muestra el último cambio.
 - Cuenta de revisión local: `revision@local.test` con el código `111111`.
-- La página web se ve en http://localhost:8080.
-- `dev/start.sh --lan` lo abre a tu red (`http://IP-de-tu-compu:8080/app.html`). Ojo: por `http`
+- `dev/start.sh --lan` lo abre a tu red (`http://IP-de-tu-compu:8080`). Ojo: por `http`
   el navegador del iPad bloquea micrófono y otras funciones; para probar en el iPad usá
   TestFlight.
 
-Sin bandas también alcanza con archivos estáticos: `python3 -m http.server 8000` y abrir `/app.html`.
+Sin bandas también alcanza con archivos estáticos: `python3 -m http.server 8000` y abrir `/`.
 
 ## Publicar en Hostinger (appmiatril.com.ar)
 
@@ -98,9 +96,8 @@ Todo vive en el mismo dominio: la app estática y la API en `/api`. Se hace una 
 
 ### Instalar en el iPad
 
-Desde el App Store (o TestFlight mientras está en prueba). La web solo muestra la página
-para descargarla; cuando la app esté publicada, poné su link en `data-store-url` del botón
-en `index.html`.
+Desde el App Store (o TestFlight mientras está en prueba). También se puede usar todo
+desde el navegador en https://appmiatril.com.ar.
 
 ### Armar la app de iOS y subirla a TestFlight
 
