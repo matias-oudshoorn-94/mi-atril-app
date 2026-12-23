@@ -47,6 +47,7 @@ const ICONS = {
   expand: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   fit: 'M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4',
   close: 'M6 6l12 12M18 6L6 18',
+  image: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8.5 10a1.5 1.5 0 1 0 0-3a1.5 1.5 0 1 0 0 3ZM21 15l-5-5L5 21',
   draw: 'M15.2 4.8l4 4M3 21l1.2-4.8L16.6 3.8a1.7 1.7 0 0 1 2.4 0l1.2 1.2a1.7 1.7 0 0 1 0 2.4L7.8 19.8Z',
   highlighter: 'M9 11l-6 6v3h9l3-3M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4',
   eraser: 'M7 21h12M5.6 13.4l7.8-7.8a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L10 19H7.2l-1.6-1.6a2.8 2.8 0 0 1 0-4ZM9 10l5 5',
@@ -133,7 +134,7 @@ export function openMenu(anchor, items, { label = 'Menú' } = {}) {
         onclick: () => { close(); it.onSelect?.(); },
       },
       h('span', { class: 'menu-check', 'aria-hidden': 'true' }, it.checked ? icon('check', 16) : null),
-      it.icon && icon(it.icon, 18),
+      it.node || (it.icon && icon(it.icon, 18)),
       h('span', { class: 'menu-text' }, h('span', {}, it.label), it.sub && h('span', { class: 'menu-sub' }, it.sub))))));
   document.body.append(menu);
   // Debajo del botón, alineado a su borde derecho (sin salirse de la pantalla).

@@ -61,7 +61,7 @@ function band_payload(array $band): array
     $members = array_map(fn ($m) => [
         'id' => $m['id'], 'name' => $m['name'], 'email' => $m['email'], 'role' => $m['role'], 'joinedAt' => (int) $m['joined_at'],
     ], $q->fetchAll());
-    $out = ['id' => $band['id'], 'name' => $band['name'], 'role' => $band['role'], 'members' => $members];
+    $out = ['id' => $band['id'], 'name' => $band['name'], 'role' => $band['role'], 'members' => $members, 'logoAt' => (int) ($band['logo_at'] ?? 0)];
     // El código de invitación solo lo ven los administradores.
     if ($band['role'] === 'admin') $out['inviteCode'] = $band['invite_code'];
     return $out;
@@ -176,4 +176,49 @@ function delete_band_data(string $id): void
         foreach (glob($dir . '/*') ?: [] as $file) @unlink($file);
         @rmdir($dir);
     }
+}
+
+// ── Logo de la banda (lo carga un admin; lo ven todos los músicos) ──
+const MAX_LOGO_BYTES = 400 * 1024;
+
+function band_logo_path(string $bandId): string
+{
+    return storage_dir() . "/bands/$bandId/logo.jpg";
+}
+
+/** POST /bands/:id/logo con la imagen JPEG en el cuerpo (la app ya la manda recortada y chica). */
+function band_logo_upload(string $id): never
+{
+    require_shared($id, true);
+    if (!preg_match('#^image/jpeg$#', (string) ($_SERVER['CONTENT_TYPE'] ?? ''))) throw new HttpError(415, 'El logo tiene que ser una imagen JPEG.');
+    $raw = file_get_contents('php://input', false, null, 0, MAX_LOGO_BYTES + 1);
+    if ($raw === false || $raw === '') throw new HttpError(400, 'La imagen llegó vacía.');
+    if (strlen($raw) > MAX_LOGO_BYTES) throw new HttpError(413, 'La imagen es demasiado grande.');
+    $info = @getimagesizefromstring($raw);
+    if (!$info || ($info[2] ?? 0) !== IMAGETYPE_JPEG || $info[0] > 2048 || $info[1] > 2048) throw new HttpError(415, 'No es una imagen válida.');
+    $path = band_logo_path($id);
+    if (!is_dir(dirname($path))) mkdir(dirname($path), 0750, true);
+    file_put_contents($path, $raw, LOCK_EX);
+    db()->prepare('UPDATE bands SET logo_at = ? WHERE id = ?')->execute([now_ms(), $id]);
+    json_out(['band' => band_payload(require_member($id))]);
+}
+
+function band_logo_get(string $id): never
+{
+    require_shared($id);
+    $path = band_logo_path($id);
+    if (!is_file($path)) throw new HttpError(404, 'La banda no tiene logo.');
+    header('Content-Type: image/jpeg');
+    header('Content-Length: ' . filesize($path));
+    header('Cache-Control: private, max-age=31536000, immutable'); // la app lo pide con ?v=<versión>
+    readfile($path);
+    exit;
+}
+
+function band_logo_delete(string $id): never
+{
+    require_shared($id, true);
+    @unlink(band_logo_path($id));
+    db()->prepare('UPDATE bands SET logo_at = 0 WHERE id = ?')->execute([$id]);
+    json_out(['band' => band_payload(require_member($id))]);
 }

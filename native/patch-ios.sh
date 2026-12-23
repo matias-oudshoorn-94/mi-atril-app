@@ -8,6 +8,11 @@ pb() { /usr/libexec/PlistBuddy -c "$1" "$PLIST" 2>/dev/null || /usr/libexec/Plis
 pb "Set :CFBundleDisplayName 'Mi Atril'" "Add :CFBundleDisplayName string 'Mi Atril'"
 pb "Set :NSMicrophoneUsageDescription 'Mi Atril usa el micrófono para grabar los audios de cada parte (coros, solos) y para seguir tu voz mientras cantás.'" \
    "Add :NSMicrophoneUsageDescription string 'Mi Atril usa el micrófono para grabar los audios de cada parte (coros, solos) y para seguir tu voz mientras cantás.'"
+# Elegir el logo de la banda: iOS ofrece la fototeca y la cámara (sin estas claves, la app se cierra).
+pb "Set :NSCameraUsageDescription 'Mi Atril usa la cámara solo si querés sacarle una foto al logo de tu banda.'" \
+   "Add :NSCameraUsageDescription string 'Mi Atril usa la cámara solo si querés sacarle una foto al logo de tu banda.'"
+pb "Set :NSPhotoLibraryUsageDescription 'Mi Atril usa tus fotos solo para elegir el logo de tu banda.'" \
+   "Add :NSPhotoLibraryUsageDescription string 'Mi Atril usa tus fotos solo para elegir el logo de tu banda.'"
 pb "Set :NSSpeechRecognitionUsageDescription 'Mi Atril reconoce lo que cantás para ir bajando la letra sola.'" \
    "Add :NSSpeechRecognitionUsageDescription string 'Mi Atril reconoce lo que cantás para ir bajando la letra sola.'"
 # Solo HTTPS estándar: no hace falta declarar cifrado especial al exportar.

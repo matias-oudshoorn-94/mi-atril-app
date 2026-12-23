@@ -42,6 +42,7 @@ js/merge.js            fusión de anotaciones (igual que la del servidor)
 js/api.js              cliente de la API y sesión
 js/sync.js             sincronización con las bandas (sube la cola, baja lo nuevo)
 js/artwork.js          tapas de los temas (las busca el servidor en iTunes y quedan guardadas)
+js/bandlogo.js         logo de la banda (recorte cuadrado 256×256, subida y caché en el dispositivo)
 js/space.js            espacio de trabajo actual: Personal o una banda
 js/ui.js               helpers de interfaz
 js/views/              pantallas: temas, papelera, proyectos, proyecto, editor, lectura, cuenta y banda

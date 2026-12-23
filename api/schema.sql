@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS bands (
   rev BIGINT NOT NULL DEFAULT 0,
   -- 1 = espacio "Personal" privado de un usuario (oculto, sin invitaciones).
   personal TINYINT NOT NULL DEFAULT 0,
+  -- Cuándo se cargó el logo de la banda (0 = sin logo). Sirve de versión para los dispositivos.
+  logo_at BIGINT NOT NULL DEFAULT 0,
   created_by CHAR(36) NOT NULL,
   created_at BIGINT NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

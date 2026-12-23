@@ -5,6 +5,7 @@ import { api, ApiError, currentUser, isLoggedIn, requestCode, verifyCode, logout
 import { purgeBand, purgePersonal, outbox } from '../db.js';
 import { setSpace, currentSpace } from '../space.js';
 import { bandsChanged, syncNow, syncState } from '../sync.js';
+import { bandAvatar, pickImage, squareJpeg, uploadBandLogo, removeBandLogo } from '../bandlogo.js';
 
 const PENDING_JOIN_KEY = 'mi-atril:join';
 const CODE_RE = /^[A-HJ-NP-Z2-9]{8}$/;
@@ -159,6 +160,7 @@ export async function accountView(root) {
 
   function renderBands(list) {
     bandsEl.replaceChildren(...(list.length ? list.map((b) => h('a', { class: 'band-card', href: `#/banda/${b.id}` },
+      bandAvatar(b, { size: 52 }),
       h('div', { class: 'band-card-body' },
         h('strong', {}, b.name),
         h('span', { class: 'muted' }, `${b.memberCount ?? b.members?.length ?? ''} músico${(b.memberCount ?? b.members?.length) === 1 ? '' : 's'}${b.role === 'admin' ? ' · Sos admin' : ''}`)),
@@ -291,6 +293,31 @@ export async function bandView(root, { bandId }) {
     call(`bands/${band.id}`, { method: 'DELETE' }, async () => { toast('Banda borrada.'); await forget(); });
   }
 
+  async function changeLogo() {
+    const file = await pickImage();
+    if (!file) return;
+    try {
+      const blob = await squareJpeg(file);
+      logoBtn.disabled = true;
+      await uploadBandLogo(band.id, blob);
+      toast('Logo cargado. Los demás músicos lo van a ver al sincronizar.');
+      bandsChanged();
+      reload();
+    } catch (err) {
+      toast(err.message || 'No se pudo cargar el logo.');
+      logoBtn.disabled = false;
+    }
+  }
+  async function dropLogo() {
+    try {
+      await removeBandLogo(band.id);
+      toast('Logo quitado.');
+      bandsChanged();
+      reload();
+    } catch (err) { toast(err.message); }
+  }
+
+  const logoBtn = isAdmin && h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: changeLogo }, icon('image', 18), band.logoAt ? 'Cambiar logo' : 'Cargar logo');
   const members = (band.members || []).slice().sort((a, b) => (b.role === 'admin') - (a.role === 'admin') || (a.name || a.email).localeCompare(b.name || b.email, 'es'));
 
   root.append(
@@ -301,6 +328,19 @@ export async function bandView(root, { bandId }) {
         isAdmin && h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: rename }, 'Renombrar'),
         h('button', { type: 'button', class: 'btn btn-teal btn-sm', onclick: () => { setSpace(band.id); location.hash = '#/'; } }, 'Ver sus temas'))),
     h('div', { class: 'container account' },
+      h('section', { class: 'panel band-hero' },
+        isAdmin
+          ? h('button', { type: 'button', class: 'band-hero-logo', onclick: changeLogo, title: band.logoAt ? 'Cambiar logo' : 'Cargar logo', 'aria-label': band.logoAt ? 'Cambiar logo' : 'Cargar logo' },
+            bandAvatar(band, { size: 96, fallback: 'image' }))
+          : bandAvatar(band, { size: 96 }),
+        h('div', { class: 'band-hero-text' },
+          h('strong', {}, band.name),
+          h('span', { class: 'muted' }, isAdmin
+            ? (band.logoAt ? 'Este es el logo que ven todos en la banda.' : 'Cargale un logo: se ve arriba y en el menú de espacios de todos los músicos.')
+            : `${members.length} músico${members.length === 1 ? '' : 's'}`),
+          isAdmin && h('div', { class: 'panel-actions' },
+            logoBtn,
+            band.logoAt && h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: dropLogo }, icon('close', 18), 'Quitar logo')))),
       isAdmin && band.inviteCode && h('section', { class: 'panel invite' },
         h('div', { class: 'panel-head' },
           h('h2', { class: 'panel-title' }, 'Invitar músicos'),

@@ -511,6 +511,7 @@ export async function purgeBand(bandId) {
   }
   for (const e of await outbox.forBand(bandId)) await rawDelete('outbox', e.key);
   await rawDelete('meta', `rev:${bandId}`);
+  await rawDelete('artwork', `band-logo:${bandId}`).catch(() => {});
 }
 
 /**

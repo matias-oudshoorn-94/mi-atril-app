@@ -3,6 +3,7 @@ import { h, icon, openMenu } from '../ui.js';
 import { currentSpace, setSpace, bandName } from '../space.js';
 import { currentUser, isLoggedIn, cachedBands } from '../api.js';
 import { createBandDialog, joinDialog } from './account.js';
+import { bandAvatar } from '../bandlogo.js';
 import { syncState } from '../sync.js';
 
 export function homeHeader({ active, subtitle, action, onSpaceChange }) {
@@ -33,11 +34,12 @@ function spaceButton(onChange) {
   const user = currentUser();
   const bands = isLoggedIn() ? cachedBands() : [];
   const current = currentSpace();
+  const currentBand = current && bands.find((b) => b.id === current);
   const dot = h('span', { class: 'sync-dot', 'aria-hidden': 'true' });
   const btn = h('button', {
     type: 'button', class: 'space-switch account-btn', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
     onclick: () => openMenu(btn, menuItems(), { label: 'Espacio y bandas' }),
-  }, icon(current ? 'users' : 'user', 18), h('span', { class: 'space-name' }, bandName(current)), icon('chevron', 16), dot);
+  }, currentBand ? bandAvatar(currentBand, { size: 22, fallback: 'users', className: 'band-logo-sm' }) : icon(current ? 'users' : 'user', 18), h('span', { class: 'space-name' }, bandName(current)), icon('chevron', 16), dot);
 
   const go = (bandId) => { if ((bandId ?? null) !== current) { setSpace(bandId); onChange?.(); } };
   function menuItems() {
@@ -50,7 +52,7 @@ function spaceButton(onChange) {
     }
     return [
       { label: 'Personal', sub: 'Guardado en tu cuenta · solo vos', icon: 'user', checked: !current, onSelect: () => go(null) },
-      ...bands.map((b) => ({ label: b.name, sub: 'Banda', icon: 'users', checked: b.id === current, onSelect: () => go(b.id) })),
+      ...bands.map((b) => ({ label: b.name, sub: 'Banda', icon: 'users', node: b.logoAt && bandAvatar(b, { size: 20, fallback: 'users', className: 'band-logo-sm' }), checked: b.id === current, onSelect: () => go(b.id) })),
       'divider',
       current && { label: 'Músicos e invitación', sub: bandName(current), icon: 'share', onSelect: () => { location.hash = `#/banda/${current}`; } },
       { label: 'Nueva banda', icon: 'plus', accent: true, onSelect: () => createBandDialog() },

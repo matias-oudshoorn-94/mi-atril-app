@@ -2,7 +2,7 @@
 // Núcleo de la API: configuración, base de datos, respuestas JSON y utilidades.
 declare(strict_types=1);
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
 
 final class HttpError extends Exception
@@ -71,9 +71,16 @@ function migrate(PDO $pdo): void
     foreach (array_filter(array_map('trim', explode(';', $sql))) as $statement) {
         $pdo->exec($statement);
     }
-    // v2: espacio Personal en la cuenta (bases creadas antes no tienen la columna).
-    $has = $pdo->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'bands' AND column_name = 'personal'")->fetchColumn();
-    if ((int) $has === 0) $pdo->exec('ALTER TABLE bands ADD COLUMN personal TINYINT NOT NULL DEFAULT 0 AFTER rev');
+    // Columnas agregadas después (las bases creadas antes no las tienen).
+    $columns = [
+        'personal' => 'ALTER TABLE bands ADD COLUMN personal TINYINT NOT NULL DEFAULT 0 AFTER rev',   // v2: Personal en la cuenta
+        'logo_at' => 'ALTER TABLE bands ADD COLUMN logo_at BIGINT NOT NULL DEFAULT 0 AFTER personal', // v3: logo de la banda
+    ];
+    foreach ($columns as $column => $alter) {
+        $has = $pdo->prepare("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'bands' AND column_name = ?");
+        $has->execute([$column]);
+        if ((int) $has->fetchColumn() === 0) $pdo->exec($alter);
+    }
     file_put_contents($flag, (string) time());
 }
 
