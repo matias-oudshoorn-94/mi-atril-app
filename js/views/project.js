@@ -1,8 +1,7 @@
-import { h, icon, iconButton, toast, showDialog, confirmDialog, avatar, normalizeSearch } from '../ui.js';
-import { projects, songs, exportProject, moveProjectToBand, MUSICIAN_COLORS } from '../db.js';
+import { h, icon, iconButton, toolButton, toast, undoToast, showDialog, confirmDialog, avatar, normalizeSearch } from '../ui.js';
+import { projects, songs, moveProjectToBand, MUSICIAN_COLORS } from '../db.js';
 import { bandName, pickBand } from '../space.js';
 import { cachedBands } from '../api.js';
-import { shareJson, fileName } from '../files.js';
 import { byTitle } from './library.js';
 import { musicianDialog } from '../musicians.js';
 
@@ -84,19 +83,17 @@ export default async function projectView(root, { projectId }) {
     [ids[index], ids[j]] = [ids[j], ids[index]];
     save({ songIds: ids });
   }
+  // Sin preguntar: se saca y el aviso ofrece "Deshacer" (el tema sigue en la biblioteca).
   async function removeSong(id) {
     const s = songById.get(id);
-    if (await confirmDialog(`¿Sacar “${s?.title ?? 'este tema'}” de la lista? El tema sigue en tu biblioteca.`, { ok: 'Sacar', danger: true })) {
-      save({ songIds: project.songIds.filter((x) => x !== id) });
-    }
-  }
-  async function share() {
-    try {
-      const result = await shareJson(await exportProject(project.id), fileName(project.name), `Proyecto ${project.name}`);
-      if (result === 'downloaded') toast('Archivo del proyecto descargado. Mandáselo a tus músicos para que lo importen.');
-    } catch (err) {
-      toast(err.message);
-    }
+    const before = project.songIds.slice();
+    await save({ songIds: before.filter((x) => x !== id) });
+    undoToast(`Sacaste “${s?.title ?? 'el tema'}” de la lista.`, async () => {
+      const current = (await projects.get(project.id))?.songIds ?? [];
+      // Vuelve a su lugar, respetando lo que haya cambiado mientras tanto.
+      const at = Math.min(before.indexOf(id), current.length);
+      if (!current.includes(id)) await save({ songIds: [...current.slice(0, at), id, ...current.slice(at)] });
+    });
   }
   async function moveToBand() {
     const bandId = await pickBand('El proyecto, con sus temas, audios y marcas,');
@@ -148,14 +145,13 @@ export default async function projectView(root, { projectId }) {
 
   root.append(
     h('header', { class: 'topbar' },
-      h('a', { class: 'icon-btn', href: '#/proyectos', 'aria-label': 'Volver a proyectos', title: 'Volver' }, icon('back')),
+      toolButton('back', 'Proyectos', null, { label: 'Volver a proyectos', href: '#/proyectos' }),
       nameInput,
       h('div', { class: 'topbar-actions' },
         project.bandId
           ? h('span', { class: 'space-badge is-band hide-sm' }, icon('users', 16), bandName(project.bandId))
           : cachedBands().length > 0 && h('button', { type: 'button', class: 'btn btn-ghost btn-sm hide-sm', onclick: moveToBand }, icon('users', 16), 'Pasar a banda'),
-        iconButton('trash', 'Borrar proyecto', remove, 'icon-btn-danger'),
-        iconButton('share', 'Compartir proyecto con los músicos', share),
+        toolButton('trash', 'Borrar', remove, { label: 'Borrar proyecto', cls: 'is-danger' }),
         playBtn)),
     h('div', { class: 'container project' },
       h('section', { class: 'panel' },

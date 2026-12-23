@@ -1,6 +1,6 @@
-import { h, icon, normalizeSearch, toast } from '../ui.js';
+import { h, icon, normalizeSearch } from '../ui.js';
 import { songs } from '../db.js';
-import { confirmTrash } from './trash.js';
+import { trashWithUndo } from './trash.js';
 import { chordsUsed } from '../chords.js';
 import { homeHeader } from './home.js';
 import { currentSpace, bandName } from '../space.js';
@@ -27,9 +27,7 @@ export default async function library(root) {
   const count = h('span', { class: 'count' });
 
   async function trash(song) {
-    if (!(await confirmTrash(song))) return;
-    await songs.trash(song.id);
-    toast(`“${song.title}” está en la papelera.`);
+    await trashWithUndo(song);
     all = await load();
     trashCount = (await songs.trashed(space)).length;
     renderList();
@@ -114,7 +112,6 @@ export default async function library(root) {
       active: 'songs',
       subtitle: count,
       action: h('a', { class: 'btn btn-red', href: '#/tema/nuevo' }, icon('plus'), h('span', { class: 'hide-sm' }, 'Nuevo tema')),
-      onImported: async () => { all = await load(); trashCount = (await songs.trashed(space)).length; renderList(); },
       onSpaceChange: rerender,
     }),
     h('div', { class: 'container' },

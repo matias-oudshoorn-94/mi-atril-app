@@ -27,6 +27,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const ICONS = {
   plus: 'M12 5v14M5 12h14',
   back: 'M15 18l-6-6 6-6',
+  forward: 'M9 18l6-6-6-6',
   edit: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
   trash: 'M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6',
   search: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14ZM21 21l-4.3-4.3',
@@ -85,18 +86,45 @@ export function iconButton(name, label, onclick, extraClass = '') {
   return h('button', { type: 'button', class: `icon-btn ${extraClass}`, 'aria-label': label, title: label, onclick }, icon(name));
 }
 
+/**
+ * Botón con ícono y una palabra abajo ("Editar", "Columnas"…), para que se entienda
+ * sin adivinar. `glyph` reemplaza al ícono por un texto (ej. "A+"). Con `href` es un link.
+ */
+export function toolButton(name, caption, onclick, { label, cls = '', glyph, href } = {}) {
+  const props = { class: `lbl-btn ${cls}`, 'aria-label': label || caption, title: label || caption };
+  const inner = [glyph ? h('span', { class: 'lbl-glyph' }, glyph) : icon(name, 20), h('span', { class: 'lbl-cap' }, caption)];
+  return href ? h('a', { ...props, href }, inner) : h('button', { ...props, type: 'button', onclick }, inner);
+}
+/** Cambia la palabra de un toolButton (ej. "Oscuro" ↔ "Claro"). */
+export function setCaption(btn, caption, iconName) {
+  btn.querySelector('.lbl-cap').textContent = caption;
+  if (iconName) btn.firstChild.replaceWith(icon(iconName, 20));
+}
+
 let toastTimer;
-export function toast(message) {
+/**
+ * Aviso abajo de la pantalla. Con `action` ({ label, onClick }) muestra un botón,
+ * por ejemplo "Deshacer", y queda más tiempo.
+ */
+export function toast(message, { action, duration } = {}) {
   let el = document.getElementById('toast');
   if (!el) {
     el = h('div', { id: 'toast', class: 'toast', role: 'status' });
     document.body.append(el);
   }
-  el.textContent = message;
+  const hide = () => { el.classList.remove('show', 'has-action'); };
+  el.replaceChildren(...[h('span', {}, message), action && h('button', {
+    type: 'button', class: 'toast-action',
+    onclick: () => { clearTimeout(toastTimer); hide(); action.onClick(); },
+  }, icon('undo', 16), action.label)].filter(Boolean));
+  el.classList.toggle('has-action', !!action);
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  toastTimer = setTimeout(hide, duration ?? (action ? 7000 : 2600));
 }
+
+/** Aviso con "Deshacer". */
+export const undoToast = (message, undo) => toast(message, { action: { label: 'Deshacer', onClick: undo } });
 
 /**
  * Diálogo modal nativo (<dialog>). Resuelve con el `value` de la acción elegida,

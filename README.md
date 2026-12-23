@@ -9,7 +9,7 @@ funciona también en iPhone y en la compu.
 - **Sin compilación**: HTML + CSS + JavaScript nativo (módulos ES). No hay `npm install`,
   ni bundler, ni build. Lo que está en el repo es exactamente lo que se publica.
 - **Datos locales primero**: todo se guarda en el dispositivo (IndexedDB) y funciona sin
-  conexión. Desde la pantalla principal se descarga o importa un respaldo `.json`.
+  conexión.
 - **Bandas (opcional)**: con una cuenta (código por mail, sin contraseñas) se crea una banda
   y se invita a los músicos con un link. Los temas, proyectos, partes, marcas del proyecto y
   audios de la banda se sincronizan con una API PHP + MySQL en el mismo hosting. Las marcas
@@ -38,7 +38,6 @@ js/merge.js            fusión de anotaciones (igual que la del servidor)
 js/api.js              cliente de la API y sesión
 js/sync.js             sincronización con las bandas (sube la cola, baja lo nuevo)
 js/space.js            espacio de trabajo actual: Personal o una banda
-js/files.js            compartir (AirDrop, WhatsApp…) e importar archivos
 js/ui.js               helpers de interfaz
 js/views/              pantallas: temas, papelera, proyectos, proyecto, editor, lectura, cuenta y banda
 assets/                logo, íconos y fuentes (Lobster, Roboto Slab, Courier Prime)
@@ -123,8 +122,7 @@ El número de build sale de la fecha y hora (ej. `261222.1547`), así nunca se r
       acompañan al texto al cambiar tamaño, columnas, orientación o tono.
 - [x] **Etapa 3**: proyectos con músicos (cada uno con su color) y lista de temas ordenable.
       En el atril: anterior/siguiente, marcar como un músico, filtro "Ver: todos / solo X",
-      pedaleras Bluetooth (flechas y Av/Re Pág). Compartir un proyecto por AirDrop/WhatsApp
-      y que el otro músico lo importe con sus anotaciones.
+      pedaleras Bluetooth (flechas y Av/Re Pág). Para compartir, una banda.
 - [x] **Etapa 4**: partes asignadas en el proyecto: tocar una estrofa o arrastrar sobre
       líneas y asignar "Coro", "Solo", "Voz"… a uno o más músicos. Barra de color al margen
       con la etiqueta, tinte detrás de la letra y "Ver: Ana" destaca sus partes.

@@ -1,27 +1,10 @@
-// Cabecera de las pantallas principales: marca, pestañas y respaldo.
-import { h, icon, iconButton, toast, importSummary } from '../ui.js';
+// Cabecera de las pantallas principales: marca, pestañas, espacio y cuenta.
+import { h, icon } from '../ui.js';
 import { spaceSwitcher } from '../space.js';
 import { currentUser, isLoggedIn } from '../api.js';
 import { syncState } from '../sync.js';
-import { exportBackup, importBackup } from '../db.js';
-import { shareJson, pickJson, fileName } from '../files.js';
 
-export function homeHeader({ active, subtitle, action, onImported, onSpaceChange }) {
-  async function backup() {
-    const result = await shareJson(await exportBackup(), fileName('mi-atril-respaldo'), 'Respaldo de Mi Atril');
-    if (result === 'downloaded') toast('Respaldo descargado.');
-  }
-  async function restore() {
-    try {
-      const data = await pickJson();
-      if (!data) return;
-      const result = await importBackup(data);
-      toast(importSummary(result));
-      onImported?.();
-    } catch (err) {
-      toast(err.message);
-    }
-  }
+export function homeHeader({ active, subtitle, action, onSpaceChange }) {
   const tab = (id, label, href) => h('a', { class: 'home-tab', href, 'aria-current': id === active ? 'page' : null }, label);
 
   return h('header', { class: 'topbar topbar-home' },
@@ -36,8 +19,6 @@ export function homeHeader({ active, subtitle, action, onImported, onSpaceChange
     h('div', { class: 'topbar-actions' },
       spaceSwitcher(onSpaceChange),
       accountButton(),
-      iconButton('upload', 'Importar respaldo o proyecto compartido', restore),
-      iconButton('download', 'Guardar respaldo de todo', backup),
       action));
 }
 
@@ -52,7 +33,7 @@ function accountButton() {
     btn.title = (user ? `Cuenta: ${user.name || user.email}` : 'Entrar para usar bandas') + (SYNC_LABELS[syncState.status] && isLoggedIn() ? ` · ${SYNC_LABELS[syncState.status]}` : '');
     btn.setAttribute('aria-label', btn.title);
   };
-  const btn = h('a', { class: 'icon-btn account-btn', href: '#/cuenta' }, icon('user'), dot);
+  const btn = h('a', { class: 'lbl-btn account-btn', href: '#/cuenta' }, icon('user', 20), h('span', { class: 'lbl-cap' }, 'Cuenta'), dot);
   paint();
   const onState = () => { if (!btn.isConnected) window.removeEventListener('mi-atril:sync-state', onState); else paint(); };
   window.addEventListener('mi-atril:sync-state', onState);

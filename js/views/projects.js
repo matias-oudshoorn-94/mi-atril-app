@@ -56,7 +56,6 @@ export default async function projectList(root) {
       active: 'projects',
       subtitle: count,
       action: h('button', { type: 'button', class: 'btn btn-red', onclick: create }, icon('plus'), h('span', { class: 'hide-sm' }, 'Nuevo proyecto')),
-      onImported: async () => { all = await load(); render(); },
       onSpaceChange: () => window.dispatchEvent(new CustomEvent('mi-atril:rerender')),
     }),
     h('div', { class: 'container' }, list),

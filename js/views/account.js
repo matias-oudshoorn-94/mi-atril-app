@@ -1,5 +1,5 @@
 // Cuenta (entrar con un código por mail), bandas y sus músicos.
-import { h, icon, iconButton, toast, showDialog, confirmDialog, avatar } from '../ui.js';
+import { h, toolButton, icon, iconButton, toast, showDialog, confirmDialog, avatar } from '../ui.js';
 import { siteUrl } from '../env.js';
 import { api, ApiError, currentUser, isLoggedIn, requestCode, verifyCode, logout, deleteAccount, updateName, refreshBands, cachedBands, cacheBand, uncacheBand } from '../api.js';
 import { purgeBand, outbox } from '../db.js';
@@ -204,7 +204,7 @@ export async function accountView(root) {
           h('strong', {}, user.name || 'Sin nombre'),
           h('span', { class: 'muted' }, user.email)),
         h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: editName }, 'Cambiar nombre'),
-        iconButton('logout', 'Salir de la cuenta', doLogout)),
+        toolButton('logout', 'Salir', doLogout, { label: 'Salir de la cuenta' })),
       status),
     h('section', { class: 'panel' },
       h('div', { class: 'panel-head' },

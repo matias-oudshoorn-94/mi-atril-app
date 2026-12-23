@@ -1,17 +1,24 @@
 // Papelera: los temas borrados quedan 30 días antes de borrarse del todo.
 // En una banda la papelera es de la banda: la ven y la usan todos los músicos.
-import { h, icon, toast, confirmDialog } from '../ui.js';
+import { h, icon, toast, undoToast, confirmDialog } from '../ui.js';
 import { songs, TRASH_DAYS } from '../db.js';
 import { currentSpace, bandName } from '../space.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** Pregunta antes de mandar un tema a la papelera. */
-export function confirmTrash(song) {
-  const msg = song.bandId
-    ? `¿Mandar “${song.title}” a la papelera? Sale del listado de todos los músicos de ${bandName(song.bandId)}. Se puede recuperar durante ${TRASH_DAYS} días.`
-    : `¿Mandar “${song.title}” a la papelera? Lo podés recuperar durante ${TRASH_DAYS} días.`;
-  return confirmDialog(msg, { ok: 'Mandar a la papelera', danger: true });
+/**
+ * Manda el tema a la papelera sin preguntar: el aviso ofrece "Deshacer" unos segundos
+ * (y después se puede recuperar desde la papelera durante 30 días).
+ */
+export async function trashWithUndo(song) {
+  await songs.trash(song.id);
+  const where = song.bandId ? ` de ${bandName(song.bandId)}` : '';
+  undoToast(`“${song.title}” se fue a la papelera${where}.`, async () => {
+    await songs.restore(song.id);
+    toast(`“${song.title}” volvió.`);
+    // Si se está viendo el listado o la papelera, se redibuja con el tema de vuelta.
+    if (/^#?\/?(papelera)?$/.test(location.hash)) window.dispatchEvent(new CustomEvent('mi-atril:rerender'));
+  });
 }
 
 export const daysLeft = (song, now = Date.now()) => Math.max(0, Math.ceil((song.deletedAt + TRASH_DAYS * DAY - now) / DAY));

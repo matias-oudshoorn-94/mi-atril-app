@@ -1,4 +1,4 @@
-import { h, icon, iconButton, toast, confirmDialog, debounce, avatar } from '../ui.js';
+import { h, icon, iconButton, toolButton, toast, undoToast, confirmDialog, debounce, avatar } from '../ui.js';
 import { songs, clips, moveSongToBand } from '../db.js';
 import { currentSpace, bandName, pickBand } from '../space.js';
 import { cachedBands } from '../api.js';
@@ -6,9 +6,9 @@ import { normalizeText, classifyLine } from '../chords.js';
 import { renderSheet, monoCharRatio } from '../sheet.js';
 import { resolveLine, partDialog, renderParts } from '../parts.js';
 import { musicianDialog, freeColor } from '../musicians.js';
-import { markDialog, enableMarkDrag } from '../marks.js';
+import { markDialog, enableMarkDrag, markSource } from '../marks.js';
 import { categoryField, categoriesOf } from '../categories.js';
-import { confirmTrash } from './trash.js';
+import { trashWithUndo } from './trash.js';
 import { canRecord, recordDialog, playButton, stopPlayback, formatTime } from '../audio.js';
 
 const PLACEHOLDER = `Pegá acá la letra con acordes, por ejemplo:
@@ -17,6 +17,22 @@ E              F#m
 ayer tuve un asco de día
 G#m                 A
 entonces te he buscado entre sueños`;
+
+const STEP_KEY = 'mi-atril:editor-step';
+const STEPS = [
+  { id: 'letra', label: 'Letra', icon: 'paste', hint: 'Pegá la letra con acordes que encontraste en internet. A la derecha ves cómo va a quedar en el atril.' },
+  { id: 'datos', label: 'Datos', icon: 'note', hint: 'Tono, duración (con la duración la hoja baja sola al tocar) y categorías para encontrarlo rápido.' },
+  {
+    id: 'partes', label: 'Partes y etiquetas', icon: 'tag', needsSaved: true,
+    hint: 'Quién canta cada parte: tocá la etiqueta 🏷 de una estrofa en la vista previa, o seleccioná líneas y “Asignar parte”. Para una etiqueta (“Platillo”, “Break”…) arrastrá “+ Etiqueta” a la hoja, soltala donde va y escribí el nombre.',
+    hintNew: 'Acá asignás quién canta cada parte y ponés etiquetas como “Platillo” o “Break”.',
+  },
+  {
+    id: 'audios', label: 'Audios', icon: 'mic', needsSaved: true,
+    hint: 'Grabá un coro, un solo o una estrofa: tocá el 🎤 de la estrofa en la vista previa, o seleccioná líneas y “Grabar selección”.',
+    hintNew: 'Acá grabás audios de cada parte para que la banda los escuche.',
+  },
+];
 
 export default async function editor(root, { id } = {}) {
   const existing = id ? await songs.get(id) : null;
@@ -51,6 +67,7 @@ export default async function editor(root, { id } = {}) {
   const preview = h('div', { class: 'sheet-body' });
   const previewLayer = h('div', { class: 'parts-layer', 'aria-hidden': 'true' });
   const previewCanvas = h('div', { class: 'sheet-canvas' }, previewLayer, preview);
+  const previewSheet = h('div', { class: 'sheet theme-paper' }, previewCanvas);
   const currentLines = () => normalizeText(text.value).split('\n');
   const clipRange = (c, lines) => {
     const from = resolveLine(c.from, c.fromText, lines);
@@ -68,25 +85,26 @@ export default async function editor(root, { id } = {}) {
       const here = songClips.filter((c) => { const r = clipRange(c, lines); return r.from >= from && r.from <= to; });
       const partsHere = existing ? parts.filter((p) => { const r = clipRange(p, lines); return r.from >= from && r.from <= to; }) : [];
       stanza.append(h('div', { class: 'stanza-tools' },
-        partsHere.map((p) => partChip(p)),
+        partsHere.map((p) => { const c = partChip(p); c.classList.add('step-partes'); return c; }),
         existing && h('button', {
-          type: 'button', class: 'stanza-mic', 'aria-label': 'Asignar parte a esta estrofa', title: 'Asignar parte (quién canta, coros…)',
+          type: 'button', class: 'stanza-mic step-partes', 'aria-label': 'Asignar parte a esta estrofa', title: 'Asignar parte (quién canta, coros…)',
           onclick: () => assignPart(from, to),
         }, icon('tag', 16)),
-        here.map((c) => h('span', { class: 'clip-chip' },
+        here.map((c) => h('span', { class: 'clip-chip step-audios' },
           playButton(c, { compact: true, onLongPress: deleteClip }),
           h('button', {
             type: 'button', class: 'clip-del', 'aria-label': `Borrar audio ${c.label}`, title: `Borrar audio ${c.label}`,
             onclick: (e) => { e.stopPropagation(); deleteClip(c); },
           }, icon('close', 14)))),
         canRecordHere && h('button', {
-          type: 'button', class: 'stanza-mic', 'aria-label': 'Grabar audio de esta estrofa', title: 'Grabar audio de esta estrofa',
+          type: 'button', class: 'stanza-mic step-audios', 'aria-label': 'Grabar audio de esta estrofa', title: 'Grabar audio de esta estrofa',
           onclick: () => record(from, to),
         }, icon('mic', 16))));
     }
     drawPreviewParts(lines);
     renderClipList();
     renderPartsPanel();
+    paintSteps();
   };
   const debouncedPreview = debounce(updatePreview, 150);
 
@@ -165,24 +183,27 @@ export default async function editor(root, { id } = {}) {
     const from = resolveLine(startRaw, normalizeText(rawLines[startRaw]), lines);
     return { from, to: Math.max(from, resolveLine(endRaw, normalizeText(rawLines[endRaw]), lines)) };
   }
-  // ── Etiquetas sueltas ("Platillo", "Percu suave"…): van donde está el cursor ──
-  async function addMark() {
-    const raw = text.value;
-    const pos = text.selectionStart ?? 0;
-    const before = raw.slice(0, pos).split('\n');
-    const rawLine = before.length - 1;
+  // ── Etiquetas sueltas ("Platillo", "Percu suave"…): se arrastran a la hoja y después se nombran ──
+  const charWidth = (ln) => (parseFloat(getComputedStyle(ln).fontSize) || 14) * monoCharRatio();
+  async function dropNewMark(spot) {
     const lines = currentLines();
-    const lineText = normalizeText(raw.split('\n')[rawLine] ?? '');
-    const line = resolveLine(rawLine, lineText, lines);
-    const col = Math.max(0, Math.min(before[before.length - 1].length, 500));
-    const where = lineText.trim() ? `${lineText.slice(0, col)}▸${lineText.slice(col)}` : null;
-    const label = await markDialog({ where });
-    if (!label) return;
-    marks.push({ id: crypto.randomUUID(), line, lineText: lines[line] ?? lineText, col, label });
-    markDirty();
+    // Se ve ya en el lugar mientras se elige el nombre.
+    const draft = { id: crypto.randomUUID(), line: spot.line, lineText: lines[spot.line] ?? '', col: spot.col, dy: spot.dy, label: '…' };
+    marks = [...marks, draft];
     updatePreview();
-    toast(`Etiqueta “${label}” agregada. En la vista previa, arrastrala para moverla o tocala para cambiarla.`);
+    const label = await markDialog({ where: (lines[spot.line] ?? '').trim() || null });
+    marks = marks.filter((m) => m.id !== draft.id);
+    if (label) {
+      marks = [...marks, { ...draft, label }];
+      markDirty();
+      toast(`Etiqueta “${label}” puesta. Arrastrala para moverla o tocala para cambiarla.`);
+    }
+    updatePreview();
   }
+  const markSourceEl = existing && markSource({
+    className: 'step-partes', body: preview, scroller: previewSheet, charWidth, onDrop: dropNewMark,
+    onTap: () => toast('Arrastrá la etiqueta hasta la hoja y soltala donde va.'),
+  });
   async function editMark(mark) {
     const res = await markDialog({ mark });
     if (!res) return;
@@ -192,8 +213,8 @@ export default async function editor(root, { id } = {}) {
   }
   if (existing) {
     enableMarkDrag(preview, {
-      charWidth: (ln) => (parseFloat(getComputedStyle(ln).fontSize) || 14) * monoCharRatio(),
-      onDrop: (id, line, col, dy) => {
+      charWidth, scroller: previewSheet,
+      onDrop: (id, { line, col, dy }) => {
         const lines = currentLines();
         marks = marks.map((m) => (m.id === id ? { ...m, line, lineText: lines[line] ?? '', col, dy } : m));
         markDirty();
@@ -305,6 +326,16 @@ export default async function editor(root, { id } = {}) {
     markDirty();
     updatePreview();
   }
+  function removePart(part) {
+    parts = parts.filter((x) => x.id !== part.id);
+    markDirty();
+    updatePreview();
+    undoToast(`Quitaste la parte “${part.label}”.`, () => {
+      if (parts.some((x) => x.id === part.id)) return;
+      parts = [...parts, part].sort((a, b) => a.from - b.from);
+      updatePreview();
+    });
+  }
   function renderPartsPanel() {
     if (!existing) return;
     const lines = currentLines();
@@ -318,7 +349,7 @@ export default async function editor(root, { id } = {}) {
       return h('div', { class: 'clip-row' },
         partChip(p),
         h('div', { class: 'clip-info' }, h('span', { class: 'muted' }, previewOf(from, to, lines) || '')),
-        iconButton('trash', `Quitar parte ${p.label}`, () => { parts = parts.filter((x) => x.id !== p.id); markDirty(); updatePreview(); }, 'icon-btn-danger'));
+        iconButton('trash', `Quitar parte ${p.label}`, () => removePart(p), 'icon-btn-danger'));
     }) : [h('p', { class: 'muted clip-empty' }, 'Tocá la etiqueta de cada estrofa en la vista previa, o seleccioná líneas en el texto y tocá “Asignar parte”, para decir quién canta, quién hace los coros, el solo…')]));
   }
   async function deleteClip(clip) {
@@ -347,10 +378,10 @@ export default async function editor(root, { id } = {}) {
       : 'Este navegador no permite grabar audio.')]));
   }
 
-  async function save() {
+  async function save({ goTo } = {}) {
     if (!title.value.trim()) { title.focus(); return toast('Ponele un nombre al tema.'); }
     const seconds = parseDuration(duration.value);
-    if (seconds == null) { duration.focus(); return toast('Escribí la duración como minutos:segundos, por ejemplo 3:30.'); }
+    if (seconds == null) { setStep('datos'); duration.focus(); return toast('Escribí la duración como minutos:segundos, por ejemplo 3:30.'); }
     const saved = await songs.put({
       ...song,
       title: title.value,
@@ -370,14 +401,14 @@ export default async function editor(root, { id } = {}) {
     dirty = false;
     savedOnce = true;
     toast('Tema guardado.');
+    // "Guardar y seguir": vuelve al editor del tema ya guardado, en el paso elegido.
+    if (goTo) { sessionStorage.setItem(STEP_KEY, goTo); location.hash = `#/tema/${saved.id}/editar`; return; }
     location.hash = `#/tema/${saved.id}`;
   }
 
   async function remove() {
-    if (!(await confirmTrash(existing))) return;
-    await songs.trash(existing.id); // queda 30 días en la papelera, con sus marcas y audios
     dirty = false;
-    toast('Tema enviado a la papelera.');
+    await trashWithUndo(existing); // queda 30 días en la papelera, con sus marcas y audios
     location.hash = '#/';
   }
 
@@ -416,48 +447,107 @@ export default async function editor(root, { id } = {}) {
   const tabs = h('div', { class: 'tabs', role: 'tablist' }, tabButton('text', 'Texto'), tabButton('preview', 'Vista previa'));
   tabs.firstChild.setAttribute('aria-selected', 'true');
 
+  // ── Pasos: ① Letra → ② Datos → ③ Partes y etiquetas → ④ Audios ──
+  const stepped = h('div', { class: 'container editor' });
+  let step = STEPS.some((x) => x.id === sessionStorage.getItem(STEP_KEY)) ? sessionStorage.getItem(STEP_KEY) : 'letra';
+  sessionStorage.removeItem(STEP_KEY);
+  const stepButtons = STEPS.map((x, i) => h('button', {
+    type: 'button', class: 'step-btn', dataset: { step: x.id }, onclick: () => setStep(x.id),
+  }, h('span', { class: 'step-num' }, String(i + 1)), h('span', { class: 'step-name' }, x.label)));
+  const stepHint = h('p', { class: 'step-hint' });
+  const prevBtn = h('button', { type: 'button', class: 'btn btn-ghost', onclick: () => moveStep(-1) });
+  const nextBtn = h('button', { type: 'button', class: 'btn btn-teal', onclick: () => moveStep(1) });
+  const finishBtn = h('button', { type: 'button', class: 'btn btn-red', onclick: () => save() }, icon('check'), 'Guardar tema');
+  function setStep(id) {
+    step = id;
+    stepped.dataset.step = id;
+    const i = STEPS.findIndex((x) => x.id === id);
+    const info = STEPS[i];
+    stepHint.replaceChildren(icon(info.icon, 18), h('span', {}, existing || !info.needsSaved ? info.hint : info.hintNew));
+    prevBtn.hidden = i === 0;
+    prevBtn.replaceChildren(icon('back', 18), STEPS[i - 1]?.label ?? '');
+    nextBtn.hidden = i === STEPS.length - 1;
+    nextBtn.replaceChildren(`Siguiente: ${STEPS[i + 1]?.label ?? ''}`, icon('forward', 18));
+    finishBtn.hidden = i !== STEPS.length - 1;
+    // En pantallas chicas, partes y audios se trabajan sobre la vista previa.
+    if (info.needsSaved && existing && matchMedia('(max-width: 860px)').matches) tabs.lastChild.click();
+    if (id === 'letra' || id === 'partes') drawPreviewParts();
+    paintSteps();
+  }
+  function moveStep(delta) {
+    const i = STEPS.findIndex((x) => x.id === step) + delta;
+    if (STEPS[i]) { setStep(STEPS[i].id); stepped.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+  }
+  /** Marca con ✓ los pasos que ya tienen algo cargado. */
+  function paintSteps() {
+    const done = {
+      letra: !!text.value.trim(),
+      datos: !!(key.value.trim() || duration.value.trim() || categories.length),
+      partes: parts.length > 0 || marks.length > 0,
+      audios: songClips.length > 0,
+    };
+    for (const b of stepButtons) {
+      b.setAttribute('aria-current', b.dataset.step === step ? 'step' : 'false');
+      b.classList.toggle('is-done', !!done[b.dataset.step]);
+    }
+  }
+  // Tema nuevo: partes y audios se agregan después de guardarlo una vez.
+  const locked = (what) => !existing && h('div', { class: `step-locked step-${what}` },
+    h('p', {}, 'Para esto el tema tiene que estar guardado. Guardalo y seguís acá mismo.'),
+    h('button', { type: 'button', class: 'btn btn-red', onclick: () => save({ goTo: what }) }, icon('check'), 'Guardar y seguir'));
+
   const cancelHref = existing ? `#/tema/${existing.id}` : '#/';
   root.append(
     h('header', { class: 'topbar' },
-      h('a', { class: 'icon-btn', href: cancelHref, 'aria-label': 'Volver', title: 'Volver' }, icon('back')),
+      toolButton('back', 'Volver', null, { label: 'Volver sin guardar', href: cancelHref }),
       h('h1', { class: 'topbar-title' }, existing ? 'Editar tema' : 'Nuevo tema'),
       h('div', { class: 'topbar-actions' },
-        existing && iconButton('trash', 'Borrar tema', remove, 'icon-btn-danger'),
-        h('button', { type: 'button', class: 'btn btn-red', onclick: save }, icon('check'), 'Guardar'))),
-    h('div', { class: 'container editor' },
-      h('div', { class: 'fields' },
+        existing && toolButton('trash', 'Papelera', remove, { label: 'Mandar el tema a la papelera', cls: 'is-danger' }),
+        h('button', { type: 'button', class: 'btn btn-red', onclick: () => save() }, icon('check'), 'Guardar'))),
+    append(stepped,
+      h('div', { class: 'fields fields-main' },
         field('Tema', title),
-        field('Artista', artist),
-        field('Tono', key),
-        field('Duración', duration)),
-      categoriesField,
-      spaceRow,
+        field('Artista', artist)),
+      h('nav', { class: 'steps', 'aria-label': 'Pasos' }, stepButtons),
+      stepHint,
+      h('div', { class: 'step-datos' },
+        h('div', { class: 'fields fields-datos' },
+          field('Tono', key),
+          field('Duración (min:seg)', duration)),
+        categoriesField,
+        spaceRow),
+      locked('partes'),
+      locked('audios'),
       tabs,
       append(layout,
         h('div', { class: 'editor-pane pane-text' },
           h('div', { class: 'pane-toolbar' },
-            h('button', { type: 'button', class: 'btn btn-teal btn-sm', onclick: pasteFromClipboard }, icon('paste', 18), 'Pegar'),
-            h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: tidy }, 'Ordenar texto'),
-            existing && h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: assignSelection, onpointerdown: (e) => e.preventDefault() }, icon('tag', 16), 'Asignar parte'),
-            existing && h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: addMark, onpointerdown: (e) => e.preventDefault(), title: 'Poné el cursor donde la querés y tocá acá' }, icon('flag', 16), 'Etiqueta'),
-            canRecordHere && h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: recordSelection, onpointerdown: (e) => e.preventDefault() }, icon('mic', 16), 'Grabar selección')),
+            h('button', { type: 'button', class: 'btn btn-teal btn-sm step-letra', onclick: pasteFromClipboard }, icon('paste', 18), 'Pegar'),
+            h('button', { type: 'button', class: 'btn btn-ghost btn-sm step-letra', onclick: tidy }, icon('fit', 16), 'Ordenar texto'),
+            existing && h('button', { type: 'button', class: 'btn btn-teal btn-sm step-partes', onclick: assignSelection, onpointerdown: (e) => e.preventDefault(), title: 'Seleccioná líneas y tocá acá' }, icon('tag', 16), 'Asignar parte'),
+            canRecordHere && h('button', { type: 'button', class: 'btn btn-teal btn-sm step-audios', onclick: recordSelection, onpointerdown: (e) => e.preventDefault() }, icon('mic', 16), 'Grabar selección')),
           text),
         h('div', { class: 'editor-pane pane-preview' },
-          h('div', { class: 'pane-toolbar' }, h('span', { class: 'pane-hint' }, 'Así se va a ver en el atril')),
-          h('div', { class: 'sheet theme-paper' }, previewCanvas))),
-      existing && h('section', { class: 'panel clips-panel' },
+          h('div', { class: 'pane-toolbar' },
+            markSourceEl,
+            h('span', { class: 'pane-hint hide-in-partes' }, 'Así se va a ver en el atril')),
+          previewSheet)),
+      existing && h('section', { class: 'panel clips-panel step-partes' },
         h('div', { class: 'panel-head' },
           h('h2', { class: 'panel-title' }, 'Músicos y partes'),
           h('span', { class: 'muted' }, 'Quién canta, quién hace los coros… se ve en todos los proyectos')),
         musiciansEl,
         h('div', { class: 'parts-list-head muted' }, 'Partes'),
         partListEl),
-      existing && h('section', { class: 'panel clips-panel' },
+      existing && h('section', { class: 'panel clips-panel step-audios' },
         h('div', { class: 'panel-head' },
           h('h2', { class: 'panel-title' }, 'Audios del tema'),
           h('span', { class: 'muted' }, 'Se guardan solos al terminar de grabar')),
-        clipList)),
+        clipList),
+      h('div', { class: 'step-nav' }, prevBtn, h('span', { class: 'step-nav-gap' }), nextBtn, finishBtn)),
   );
+  setStep(step);
+  for (const input of [key, duration]) input.addEventListener('input', paintSteps);
   updatePreview();
   if (!existing) title.focus();
 
@@ -479,7 +569,7 @@ export default async function editor(root, { id } = {}) {
   };
 }
 
-function append(el, ...children) { el.append(...children); return el; }
+function append(el, ...children) { el.append(...children.filter((c) => c != null && c !== false)); return el; }
 
 /** "3:30" → 210 segundos; "3" → 180. Vacío → 0 (sin tiempo). Inválido → null. */
 export function parseDuration(value) {

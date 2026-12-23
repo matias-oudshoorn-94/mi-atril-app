@@ -1,10 +1,10 @@
-import { h, icon, iconButton, toast, confirmDialog, debounce, avatar } from '../ui.js';
-import { songs, annotations, projects, clips } from '../db.js';
+import { h, icon, iconButton, toolButton, setCaption, toast, confirmDialog, debounce, avatar } from '../ui.js';
+import { songs, annotations, projects } from '../db.js';
 import { transposeChord, isChord, longestLine, normalizeText, classifyLine } from '../chords.js';
 import { renderParts, partDialog, resolveLine, expandRange, stanzaRange } from '../parts.js';
 import { renderSheet, fitFontSize, monoCharRatio } from '../sheet.js';
 import { createInkLayer, PEN_COLORS, HL_COLORS, PEN_SIZES } from '../ink.js';
-import { playButton, stopPlayback, formatTime } from '../audio.js';
+import { formatTime } from '../audio.js';
 import { voiceSupported, createMatcher, createListener } from '../follow.js';
 import { isNative } from '../env.js';
 
@@ -19,10 +19,10 @@ const COLOR_NAMES = {
 
 const withColor = (c, el) => { if (c !== 'ink') el.style.backgroundColor = c; return el; };
 
-function navButton(iconName, label, href) {
+function navButton(iconName, caption, label, href) {
   return href
-    ? h('a', { class: 'icon-btn', href, 'aria-label': label, title: label }, icon(iconName))
-    : h('button', { type: 'button', class: 'icon-btn', 'aria-label': label, title: label, disabled: true }, icon(iconName));
+    ? toolButton(iconName, caption, null, { label, href })
+    : h('button', { type: 'button', class: 'lbl-btn', 'aria-label': label, title: label, disabled: true }, icon(iconName, 20), h('span', { class: 'lbl-cap' }, caption));
 }
 
 function loadInkPrefs() {
@@ -69,7 +69,6 @@ export default async function reader(root, { id, projectId }) {
   const seenParts = new Set((saved.parts || []).map((p) => p.id));
 
   const view = { fontSize: null, columns: 1, transpose: 0, scrollSpeed: 6, scrollMode: 'time', ...song.view };
-  let songClips = await clips.forSong(song.id);
   const lines = normalizeText(song.content).split('\n');
   let theme = localStorage.getItem(THEME_KEY) || 'paper';
   let annotating = false;
@@ -82,8 +81,8 @@ export default async function reader(root, { id, projectId }) {
   const hasParts = !!project || songParts.length > 0;
   const body = h('div', { class: `sheet-body${hasParts ? ' has-gutter' : ''}` });
   const partsLayer = hasParts && h('div', { class: 'parts-layer', 'aria-hidden': 'true' });
-  const clipsLayer = songClips.length > 0 && h('div', { class: 'clips-layer' });
-  const surface = h('div', { class: 'sheet-canvas' }, partsLayer, body, clipsLayer);
+  // Los audios del tema no se muestran acá (se escuchan y graban en la edición): la hoja queda limpia para tocar.
+  const surface = h('div', { class: 'sheet-canvas' }, partsLayer, body);
   let parts = saved.parts || [];
   const keyLabel = h('span', { class: 'transpose-label' });
   const sizeLabel = h('span', { class: 'size-label' });
@@ -132,8 +131,8 @@ export default async function reader(root, { id, projectId }) {
   ink.setWho(who);
 
   // ── Barra superior (se oculta sola para no tapar la letra) ──
-  const columnsBtn = iconButton('columns', 'Columnas', () => { view.columns = view.columns === 1 ? 2 : 1; persist(); layout(); });
-  const themeBtn = iconButton('moon', 'Tema claro u oscuro', () => { theme = theme === 'paper' ? 'stage' : 'paper'; localStorage.setItem(THEME_KEY, theme); applyTheme(); });
+  const columnsBtn = toolButton('columns', '2 columnas', () => { view.columns = view.columns === 1 ? 2 : 1; persist(); layout(); });
+  const themeBtn = toolButton('moon', 'Oscuro', () => { theme = theme === 'paper' ? 'stage' : 'paper'; localStorage.setItem(THEME_KEY, theme); applyTheme(); }, { label: 'Fondo claro u oscuro' });
   // En la app nativa ya se ve a pantalla completa, y pedírselo a la vista web de iOS
   // puede cerrar la app: el botón solo aparece en el navegador, si lo soporta.
   const canFullscreen = !isNative()
@@ -154,37 +153,34 @@ export default async function reader(root, { id, projectId }) {
   if (filterSelect) filterSelect.value = filter;
 
   const toolbar = h('header', { class: 'reader-toolbar' },
-    h('a', { class: 'icon-btn', href: project ? `#/proyecto/${project.id}` : '#/', 'aria-label': project ? 'Volver al proyecto' : 'Volver a mis temas', title: 'Volver' }, icon('back')),
+    toolButton('back', project ? 'Proyecto' : 'Temas', null, { label: project ? 'Volver al proyecto' : 'Volver a mis temas', href: project ? `#/proyecto/${project.id}` : '#/' }),
     h('span', { class: 'reader-toolbar-title' }, project ? `${position + 1}/${setIds.length} · ${song.title}` : song.title),
     h('div', { class: 'reader-controls' },
       project && h('div', { class: 'control-group', 'aria-label': 'Lista de temas' },
-        navButton('prev', 'Tema anterior', prevHref),
-        navButton('next', 'Tema siguiente', nextHref)),
+        navButton('prev', 'Anterior', 'Tema anterior', prevHref),
+        navButton('next', 'Siguiente', 'Tema siguiente', nextHref)),
       filterSelect,
       h('div', { class: 'control-group', 'aria-label': 'Tamaño de letra' },
-        h('button', { type: 'button', class: 'icon-btn text-btn', 'aria-label': 'Achicar letra', onclick: () => resize(-2) }, 'A−'),
-        h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Ajustar al ancho', title: 'Ajustar al ancho', onclick: () => { view.fontSize = null; persist(); layout(); } }, icon('fit')),
+        toolButton(null, 'Achicar', () => resize(-2), { glyph: 'A−', label: 'Achicar letra' }),
+        toolButton('fit', 'Ajustar', () => { view.fontSize = null; persist(); layout(); }, { label: 'Ajustar la letra al ancho' }),
         sizeLabel,
-        h('button', { type: 'button', class: 'icon-btn text-btn', 'aria-label': 'Agrandar letra', onclick: () => resize(2) }, 'A+')),
+        toolButton(null, 'Agrandar', () => resize(2), { glyph: 'A+', label: 'Agrandar letra' })),
       h('div', { class: 'control-group', 'aria-label': 'Transponer' },
-        h('button', { type: 'button', class: 'icon-btn text-btn', 'aria-label': 'Bajar medio tono', onclick: () => transpose(-1) }, '♭'),
+        toolButton(null, 'Bajar', () => transpose(-1), { glyph: '♭', label: 'Bajar medio tono' }),
         keyLabel,
-        h('button', { type: 'button', class: 'icon-btn text-btn', 'aria-label': 'Subir medio tono', onclick: () => transpose(1) }, '♯')),
+        toolButton(null, 'Subir', () => transpose(1), { glyph: '♯', label: 'Subir medio tono' })),
       h('div', { class: 'control-group' },
         columnsBtn,
         themeBtn,
-        canFullscreen && iconButton('expand', 'Pantalla completa', toggleFullscreen),
-        h('a', { class: 'icon-btn', href: `#/tema/${song.id}/editar`, 'aria-label': 'Editar letra', title: 'Editar letra' }, icon('doc')))),
-    iconButton('autoscroll', 'Desplazamiento automático', () => toggleScrollPanel()),
+        canFullscreen && toolButton('expand', 'Pantalla', toggleFullscreen, { label: 'Pantalla completa' }),
+        toolButton('edit', 'Editar', null, { label: 'Editar el tema', href: `#/tema/${song.id}/editar` }))),
+    toolButton('autoscroll', 'Auto-scroll', () => toggleScrollPanel(), { label: 'Desplazamiento automático' }),
     h('button', { type: 'button', class: 'btn btn-red btn-sm annotate-btn', onclick: () => setAnnotating(true) }, icon('draw', 18), h('span', { class: 'hide-sm' }, 'Anotar')),
   );
 
   // ── Paleta de anotación ──
   const toolButtons = {};
-  const toolBtn = (tool, iconName, label) => (toolButtons[tool] = h('button', {
-    type: 'button', class: 'icon-btn tool-btn', 'aria-label': label, title: label,
-    onclick: () => selectTool(tool),
-  }, icon(iconName)));
+  const toolBtn = (tool, iconName, caption, label) => (toolButtons[tool] = toolButton(iconName, caption, () => selectTool(tool), { label, cls: 'tool-btn' }));
   const swatches = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Color' });
   // En proyectos: quién marca. Con un músico elegido, el color es el suyo.
   const whoPicker = project && musicians.length > 0 && h('div', { class: 'who-picker', role: 'radiogroup', 'aria-label': 'Marcando como' });
@@ -193,26 +189,26 @@ export default async function reader(root, { id, projectId }) {
       type: 'button', class: 'size-btn', role: 'radio', dataset: { size: s }, 'aria-label': `Trazo ${s}`, title: `Trazo ${s}`,
       onclick: () => { inkPrefs.penSize = s; ink.setPenSize(s); savePrefs(); renderPaletteState(); },
     }, h('span', { class: `size-dot size-${s}` }))));
-  const undoBtn = iconButton('undo', 'Deshacer', () => ink.undo());
-  const redoBtn = iconButton('redo', 'Rehacer', () => ink.redo());
-  const fingerBtn = iconButton('hand', 'Dibujar con el dedo', () => {
+  const undoBtn = toolButton('undo', 'Deshacer', () => ink.undo());
+  const redoBtn = toolButton('redo', 'Rehacer', () => ink.redo());
+  const fingerBtn = toolButton('hand', 'Con el dedo', () => {
     inkPrefs.finger = !inkPrefs.finger;
     ink.setFingerDraws(inkPrefs.finger);
     savePrefs();
     renderPaletteState();
     toast(inkPrefs.finger ? 'Ahora el dedo dibuja. Para scrollear, desactivalo.' : 'El dedo vuelve a scrollear; dibujá con el Pencil.');
   });
-  const clearBtn = iconButton('trash', 'Borrar todas las anotaciones', async () => {
+  const clearBtn = toolButton('trash', 'Borrar todo', async () => {
     if (!ink.strokes.length) return;
     if (await confirmDialog('¿Borrar todas las anotaciones de este tema?', { ok: 'Borrar todo', danger: true })) ink.clear();
-  }, 'icon-btn-danger');
+  }, { label: 'Borrar todas las anotaciones', cls: 'is-danger' });
 
   const palette = h('div', { class: 'ink-palette', role: 'toolbar', 'aria-label': 'Herramientas de anotación' },
     h('div', { class: 'palette-group' },
       toolBtn('pen', 'draw', 'Lapicera'),
       toolBtn('hl', 'highlighter', 'Resaltador'),
       toolBtn('eraser', 'eraser', 'Borrador'),
-      project && toolBtn('part', 'tag', 'Asignar parte (coro, solo…)')),
+      project && toolBtn('part', 'tag', 'Parte', 'Asignar parte (coro, solo…)')),
     whoPicker && h('div', { class: 'palette-group palette-style' }, whoPicker),
     h('div', { class: 'palette-group palette-style' }, swatches, sizes),
     h('div', { class: 'palette-group' }, undoBtn, redoBtn, fingerBtn, clearBtn),
@@ -325,7 +321,7 @@ export default async function reader(root, { id, projectId }) {
   }
   function layout() {
     body.dataset.columns = String(view.columns);
-    columnsBtn.replaceChildren(icon(view.columns === 1 ? 'columns' : 'single'));
+    setCaption(columnsBtn, view.columns === 1 ? '2 columnas' : '1 columna', view.columns === 1 ? 'columns' : 'single');
     columnsBtn.setAttribute('aria-label', view.columns === 1 ? 'Ver en dos columnas' : 'Ver en una columna');
     const width = columnWidth();
     const fitted = fitFontSize(song.content, width, { max: 34 });
@@ -336,39 +332,6 @@ export default async function reader(root, { id, projectId }) {
     sizeLabel.textContent = view.fontSize == null ? 'Auto' : `${currentSize}`;
     ink.render();
     drawParts();
-    drawClips();
-  }
-
-  // ── Audios grabados en el editor: ▶ al lado de su parte ──
-  function drawClips() {
-    if (!clipsLayer) return;
-    // Los audios que empiezan en la misma línea van juntos, uno al lado del otro.
-    const stacks = new Map();
-    for (const c of songClips) {
-      const from = resolveLine(c.from, c.fromText, lines);
-      const box = ink.boxes.get(from) || [...ink.boxes.values()].find((b) => b.i >= from);
-      if (!box) continue;
-      let stack = stacks.get(box);
-      if (!stack) {
-        stack = h('div', { class: 'clip-stack' });
-        Object.assign(stack.style, { left: `${box.x + box.w}px`, top: `${box.y}px` });
-        stacks.set(box, stack);
-      }
-      stack.append(playButton(c, { compact: true, onLongPress: deleteClip }));
-    }
-    clipsLayer.replaceChildren(...stacks.values());
-  }
-
-  async function deleteClip(clip) {
-    const msg = song.bandId
-      ? `¿Borrar el audio “${clip.label}”? Se borra para toda la banda.`
-      : `¿Borrar el audio “${clip.label}”?`;
-    if (!(await confirmDialog(msg, { ok: 'Borrar', danger: true }))) return;
-    stopPlayback();
-    await clips.delete(clip.id);
-    songClips = songClips.filter((c) => c.id !== clip.id);
-    drawClips();
-    toast(`Audio “${clip.label}” borrado.`);
   }
 
   // ── Partes (coros, solos…) ──
@@ -439,7 +402,7 @@ export default async function reader(root, { id, projectId }) {
     sheet.classList.toggle('theme-paper', theme === 'paper');
     sheet.classList.toggle('theme-stage', theme === 'stage');
     stage.dataset.theme = theme;
-    themeBtn.replaceChildren(icon(theme === 'paper' ? 'moon' : 'sun'));
+    setCaption(themeBtn, theme === 'paper' ? 'Oscuro' : 'Claro', theme === 'paper' ? 'moon' : 'sun');
   }
   function toggleFullscreen() {
     const el = document.documentElement;
@@ -698,7 +661,6 @@ export default async function reader(root, { id, projectId }) {
       window.removeEventListener('wheel', onManualScroll);
       setScrolling(false);
       listener.stop();
-      stopPlayback();
       wakeLock?.release().catch(() => {});
       document.body.classList.remove('is-reading');
       if (saveTimer) { clearTimeout(saveTimer); saveView(); }
