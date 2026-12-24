@@ -307,7 +307,7 @@ export default async function reader(root, { id, projectId }) {
 
   // ── Render y layout ──
   function draw() {
-    body.replaceChildren(...renderSheet(song.content, { transpose: view.transpose, marks: song.marks || [] }));
+    body.replaceChildren(...renderSheet(song.content, { transpose: view.transpose, marks: song.marks || [], bold: song.bold || [] }));
     const key = song.key && isChord(song.key) ? transposeChord(song.key, view.transpose) : song.key;
     const keyEl = sheet.querySelector('.sheet-key');
     if (keyEl) keyEl.textContent = `Tono: ${key}`;

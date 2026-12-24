@@ -85,7 +85,8 @@ function placeAt(body, left, top, height, charWidth) {
 /** Si el dedo está cerca del borde de un contenedor con scroll, lo desplaza (arrastrando). */
 function edgeScroll(scroller, clientY) {
   if (!scroller) return;
-  const r = scroller.getBoundingClientRect();
+  // La página entera (document.scrollingElement): el borde es el de la pantalla.
+  const r = scroller === document.scrollingElement ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect();
   const zone = 48;
   if (clientY < r.top + zone) scroller.scrollTop -= 12;
   else if (clientY > r.bottom - zone) scroller.scrollTop += 12;
@@ -155,7 +156,8 @@ export function markSource({ body, scroller, charWidth, onDrop, onTap, className
     let last = start;
     // La etiqueta flota arriba y a la derecha del dedo, para que se vea dónde cae.
     const OFFSET = { x: 8, y: -36 };
-    const over = (x, y) => { const r = (scroller || body).getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; };
+    // Cuenta como "sobre la hoja" el papel (no toda la página, si la que se desplaza es la página).
+    const over = (x, y) => { const r = (body.closest('.sheet') || body).getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; };
     const move = (ev) => {
       last = { x: ev.clientX, y: ev.clientY };
       if (!ghost && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 6) return;

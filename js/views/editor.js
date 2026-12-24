@@ -3,7 +3,8 @@ import { songs, clips, moveSongToBand } from '../db.js';
 import { currentSpace, bandName, pickBand } from '../space.js';
 import { cachedBands } from '../api.js';
 import { normalizeText, classifyLine } from '../chords.js';
-import { renderSheet, monoCharRatio } from '../sheet.js';
+import { renderSheet, renderEditLines, monoCharRatio } from '../sheet.js';
+import { anchorsFromRanges, rangesFromAnchors, shiftRanges, toggleBold, wordAt } from '../bold.js';
 import { resolveLine, partDialog, renderParts, partCols, partSnippet, snapWords, rangeFromSelection } from '../parts.js';
 import { musicianDialog, freeColor } from '../musicians.js';
 import { markDialog, enableMarkDrag, markSource } from '../marks.js';
@@ -20,16 +21,16 @@ entonces te he buscado entre sueños`;
 
 const STEP_KEY = 'mi-atril:editor-step';
 const STEPS = [
-  { id: 'letra', label: 'Letra', icon: 'paste', hint: 'Pegá la letra con acordes que encontraste en internet. A la derecha ves cómo va a quedar en el atril.' },
+  { id: 'letra', label: 'Letra', icon: 'paste', hint: 'Pegá o escribí la letra con acordes directo en la hoja: los acordes se pintan solos. Para resaltar palabras, seleccionalas y tocá “Negrita”.' },
   { id: 'datos', label: 'Datos', icon: 'note', hint: 'Tono, duración (con la duración la hoja baja sola al tocar) y categorías para encontrarlo rápido.' },
   {
     id: 'partes', label: 'Partes y etiquetas', icon: 'tag', needsSaved: true,
-    hint: 'Quién canta cada parte: tocá la etiqueta 🏷 de una estrofa en la vista previa, o seleccioná palabras o líneas y “Asignar parte”. Para una etiqueta (“Platillo”, “Break”…) arrastrá “+ Etiqueta” a la hoja, soltala donde va y escribí el nombre.',
+    hint: 'Quién canta cada parte: tocá la etiqueta 🏷 de una estrofa, o seleccioná palabras o líneas en la hoja y “Asignar parte”. Para una etiqueta (“Platillo”, “Break”…) arrastrá “+ Etiqueta” a la hoja, soltala donde va y escribí el nombre.',
     hintNew: 'Acá asignás quién canta cada parte y ponés etiquetas como “Platillo” o “Break”.',
   },
   {
     id: 'audios', label: 'Audios', icon: 'mic', needsSaved: true,
-    hint: 'Grabá un coro, un solo o una estrofa: tocá el 🎤 de la estrofa en la vista previa, o seleccioná líneas y “Grabar selección”.',
+    hint: 'Grabá un coro, un solo o una estrofa: tocá el 🎤 de la estrofa, o seleccioná líneas en la hoja y “Grabar selección”.',
     hintNew: 'Acá grabás audios de cada parte para que la banda los escuche.',
   },
 ];
@@ -74,7 +75,7 @@ export default async function editor(root, { id } = {}) {
     return { from, to: Math.max(from, resolveLine(c.to, c.toText, lines)) };
   };
   const updatePreview = () => {
-    preview.replaceChildren(...renderSheet(text.value, existing ? { marks, onMarkClick: editMark } : {}));
+    preview.replaceChildren(...renderSheet(text.value, { bold: anchorsFromRanges(text.value, boldRanges), ...(existing && { marks, onMarkClick: editMark }) }));
     // En cada estrofa: 🎤 para grabarla y ▶ de los audios que empiezan ahí.
     const lines = currentLines();
     for (const stanza of preview.querySelectorAll('.stanza')) {
@@ -108,12 +109,45 @@ export default async function editor(root, { id } = {}) {
   };
   const debouncedPreview = debounce(updatePreview, 150);
 
+  // ── La hoja editable: el texto (transparente) va encima de la hoja dibujada, renglón por
+  // renglón, así se escribe directo sobre cómo queda (acordes en color, negritas). ──
   const text = h('textarea', {
-    class: 'lyrics-input', placeholder: PLACEHOLDER, spellcheck: 'false', autocapitalize: 'off',
+    class: 'live-input', placeholder: PLACEHOLDER, spellcheck: 'false', autocapitalize: 'off',
     autocorrect: 'off', autocomplete: 'off', wrap: 'off', 'aria-label': 'Letra y acordes',
-    oninput: () => { markDirty(); debouncedPreview(); },
+    oninput: () => { boldRanges = shiftRanges(boldRanges, lastValue, text.value); textChanged(); },
+    onkeydown: (e) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); toggleBoldSelection(); }
+    },
   });
   text.value = song.content;
+  let lastValue = text.value;
+  let boldRanges = rangesFromAnchors(song.content, song.bold || []);
+  const backdrop = h('div', { class: 'live-lines', 'aria-hidden': 'true' });
+  const liveSheet = h('div', { class: 'sheet theme-paper live-sheet step-letra' }, h('div', { class: 'live-stack' }, backdrop, text));
+  const paintLive = () => backdrop.replaceChildren(...renderEditLines(text.value, boldRanges));
+  function textChanged() {
+    lastValue = text.value;
+    paintLive();
+    markDirty();
+    debouncedPreview();
+  }
+  /** Reemplaza todo el texto (ordenar), manteniendo las negritas en sus palabras. */
+  function replaceAllText(value) {
+    const anchors = anchorsFromRanges(text.value, boldRanges);
+    text.value = value;
+    boldRanges = rangesFromAnchors(value, anchors);
+    textChanged();
+  }
+  function toggleBoldSelection() {
+    let a = Math.min(text.selectionStart, text.selectionEnd);
+    let b = Math.max(text.selectionStart, text.selectionEnd);
+    if (a === b) ({ start: a, end: b } = wordAt(text.value, a)); // sin selección: la palabra del cursor
+    if (a === b) { toast('Seleccioná las palabras que querés en negrita.'); return; }
+    boldRanges = toggleBold(boldRanges, text.value, a, b);
+    paintLive();
+    markDirty();
+    debouncedPreview();
+  }
 
   async function pasteFromClipboard() {
     try {
@@ -122,8 +156,8 @@ export default async function editor(root, { id } = {}) {
       const start = text.selectionStart ?? text.value.length;
       const end = text.selectionEnd ?? text.value.length;
       text.setRangeText(normalizeText(clip), start, end, 'end');
-      markDirty();
-      updatePreview();
+      boldRanges = shiftRanges(boldRanges, lastValue, text.value);
+      textChanged();
       text.focus();
     } catch {
       toast('No se pudo leer el portapapeles. Mantené apretado el texto y elegí “Pegar”.');
@@ -131,9 +165,7 @@ export default async function editor(root, { id } = {}) {
   }
 
   function tidy() {
-    text.value = normalizeText(text.value);
-    markDirty();
-    updatePreview();
+    replaceAllText(normalizeText(text.value));
     toast('Texto ordenado: tabs, espacios y líneas vacías de más.');
   }
 
@@ -171,25 +203,6 @@ export default async function editor(root, { id } = {}) {
       toast(err.message);
     }
   }
-  /**
-   * Lo seleccionado en el texto, como rango de la letra ordenada. Incluye dónde empieza y
-   * termina dentro de la línea (fromCol / toCol), para las partes de algunas palabras.
-   */
-  function selectedRange() {
-    const a = Math.min(text.selectionStart, text.selectionEnd);
-    const b = Math.max(text.selectionStart, text.selectionEnd);
-    if (a === b) return null;
-    const raw = text.value;
-    const rawLines = raw.split('\n');
-    const lines = currentLines();
-    const at = (pos) => raw.slice(0, pos).split('\n').length - 1;
-    const lineStart = (n) => rawLines.slice(0, n).reduce((sum, l) => sum + l.length + 1, 0);
-    const startRaw = at(a);
-    const endRaw = at(b - 1);
-    const from = resolveLine(startRaw, normalizeText(rawLines[startRaw]), lines);
-    const to = Math.max(from, resolveLine(endRaw, normalizeText(rawLines[endRaw]), lines));
-    return { from, to, fromCol: a - lineStart(startRaw), toCol: b - lineStart(endRaw) };
-  }
   // ── Etiquetas sueltas ("Platillo", "Percu suave"…): se arrastran a la hoja y después se nombran ──
   const charWidth = (ln) => (parseFloat(getComputedStyle(ln).fontSize) || 14) * monoCharRatio();
   async function dropNewMark(spot) {
@@ -208,7 +221,7 @@ export default async function editor(root, { id } = {}) {
     updatePreview();
   }
   const markSourceEl = existing && markSource({
-    className: 'step-partes', body: preview, scroller: previewSheet, charWidth, onDrop: dropNewMark,
+    className: 'step-partes', body: preview, scroller: document.scrollingElement, charWidth, onDrop: dropNewMark,
     onTap: () => toast('Arrastrá la etiqueta hasta la hoja y soltala donde va.'),
   });
   async function editMark(mark) {
@@ -220,7 +233,7 @@ export default async function editor(root, { id } = {}) {
   }
   if (existing) {
     enableMarkDrag(preview, {
-      charWidth, scroller: previewSheet,
+      charWidth, scroller: document.scrollingElement,
       onDrop: (id, { line, col, dy }) => {
         const lines = currentLines();
         marks = marks.map((m) => (m.id === id ? { ...m, line, lineText: lines[line] ?? '', col, dy } : m));
@@ -230,8 +243,9 @@ export default async function editor(root, { id } = {}) {
     });
   }
   function recordSelection() {
-    const r = selectedRange();
-    if (!r) { toast('Seleccioná en el texto las líneas que querés grabar, o usá el 🎤 de cada estrofa en la vista previa.'); return; }
+    const r = rangeFromSelection(preview);
+    if (!r) { toast('Seleccioná en la hoja las líneas que querés grabar, o usá el 🎤 de cada estrofa.'); return; }
+    window.getSelection()?.removeAllRanges();
     record(r.from, r.to);
   }
 
@@ -301,10 +315,10 @@ export default async function editor(root, { id } = {}) {
     updatePreview();
     toast(`${result.label} asignado. Acordate de guardar.`);
   }
-  /** "Asignar parte" con lo seleccionado: palabras o líneas, en la vista previa o en el texto. */
+  /** "Asignar parte" con lo seleccionado en la hoja: palabras o líneas. */
   function assignSelection() {
-    const r = rangeFromSelection(preview) || (document.activeElement === text || text.selectionStart !== text.selectionEnd ? selectedRange() : null);
-    if (!r) { toast('Seleccioná las palabras o líneas de la parte (en la vista previa o en el texto), o usá la etiqueta 🏷 de cada estrofa.'); return; }
+    const r = rangeFromSelection(preview);
+    if (!r) { toast('Seleccioná en la hoja las palabras o líneas de la parte, o usá la etiqueta 🏷 de cada estrofa.'); return; }
     const lines = currentLines();
     const cols = snapWords(lines, r.from, r.fromCol, r.to, r.toCol);
     window.getSelection()?.removeAllRanges();
@@ -402,6 +416,7 @@ export default async function editor(root, { id } = {}) {
       artist: artist.value,
       key: key.value,
       content: normalizeText(text.value),
+      bold: anchorsFromRanges(text.value, boldRanges),
       musicians,
       parts,
       marks,
@@ -449,18 +464,6 @@ export default async function editor(root, { id } = {}) {
   }
   renderSpace();
 
-  const layout = h('div', { class: 'editor-layout', dataset: { tab: 'text' } });
-  const tabButton = (tab, label) => h('button', {
-    type: 'button', class: 'tab', role: 'tab', dataset: { tab },
-    onclick: () => {
-      layout.dataset.tab = tab;
-      tabs.querySelectorAll('.tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
-      if (tab === 'preview') updatePreview();
-    },
-  }, label);
-  const tabs = h('div', { class: 'tabs', role: 'tablist' }, tabButton('text', 'Texto'), tabButton('preview', 'Vista previa'));
-  tabs.firstChild.setAttribute('aria-selected', 'true');
-
   // ── Pasos: ① Letra → ② Datos → ③ Partes y etiquetas → ④ Audios ──
   const stepped = h('div', { class: 'container editor' });
   let step = STEPS.some((x) => x.id === sessionStorage.getItem(STEP_KEY)) ? sessionStorage.getItem(STEP_KEY) : 'letra';
@@ -483,9 +486,7 @@ export default async function editor(root, { id } = {}) {
     nextBtn.hidden = i === STEPS.length - 1;
     nextBtn.replaceChildren(`Siguiente: ${STEPS[i + 1]?.label ?? ''}`, icon('forward', 18));
     finishBtn.hidden = i !== STEPS.length - 1;
-    // En pantallas chicas, partes y audios se trabajan sobre la vista previa.
-    if (info.needsSaved && existing && matchMedia('(max-width: 860px)').matches) tabs.lastChild.click();
-    if (id === 'letra' || id === 'partes') drawPreviewParts();
+    if (id === 'partes' || id === 'audios') updatePreview(); // la hoja, con lo último que se escribió
     paintSteps();
   }
   function moveStep(delta) {
@@ -532,20 +533,17 @@ export default async function editor(root, { id } = {}) {
         spaceRow),
       locked('partes'),
       locked('audios'),
-      tabs,
-      append(layout,
-        h('div', { class: 'editor-pane pane-text' },
-          h('div', { class: 'pane-toolbar' },
-            h('button', { type: 'button', class: 'btn btn-teal btn-sm step-letra', onclick: pasteFromClipboard }, icon('paste', 18), 'Pegar'),
-            h('button', { type: 'button', class: 'btn btn-ghost btn-sm step-letra', onclick: tidy }, icon('fit', 16), 'Ordenar texto'),
-            existing && h('button', { type: 'button', class: 'btn btn-teal btn-sm step-partes', onclick: assignSelection, onpointerdown: (e) => e.preventDefault(), title: 'Seleccioná palabras o líneas y tocá acá' }, icon('tag', 16), 'Asignar parte'),
-            canRecordHere && h('button', { type: 'button', class: 'btn btn-teal btn-sm step-audios', onclick: recordSelection, onpointerdown: (e) => e.preventDefault() }, icon('mic', 16), 'Grabar selección')),
-          text),
-        h('div', { class: 'editor-pane pane-preview' },
-          h('div', { class: 'pane-toolbar' },
-            markSourceEl,
-            h('span', { class: 'pane-hint hide-in-partes' }, 'Así se va a ver en el atril')),
-          previewSheet)),
+      // Una sola hoja: en "Letra" se escribe sobre ella; en "Partes" y "Audios" se ve tal cual el atril.
+      h('div', { class: 'editor-sheet' },
+        append(h('div', { class: 'pane-toolbar sheet-toolbar' }),
+          h('button', { type: 'button', class: 'btn btn-teal btn-sm step-letra', onclick: pasteFromClipboard }, icon('paste', 18), 'Pegar'),
+          h('button', { type: 'button', class: 'btn btn-ghost btn-sm step-letra bold-btn', onclick: toggleBoldSelection, onpointerdown: (e) => e.preventDefault(), title: 'Negrita (⌘B)', 'aria-label': 'Negrita en lo seleccionado' }, h('b', { class: 'bold-glyph' }, 'B'), 'Negrita'),
+          h('button', { type: 'button', class: 'btn btn-ghost btn-sm step-letra', onclick: tidy }, icon('fit', 16), 'Ordenar texto'),
+          existing && h('button', { type: 'button', class: 'btn btn-teal btn-sm step-partes', onclick: assignSelection, onpointerdown: (e) => e.preventDefault(), title: 'Seleccioná palabras o líneas en la hoja y tocá acá' }, icon('tag', 16), 'Asignar parte'),
+          markSourceEl,
+          canRecordHere && h('button', { type: 'button', class: 'btn btn-teal btn-sm step-audios', onclick: recordSelection, onpointerdown: (e) => e.preventDefault() }, icon('mic', 16), 'Grabar selección')),
+        liveSheet,
+        h('div', { class: 'sheet-view' }, previewSheet)),
       existing && h('section', { class: 'panel clips-panel step-partes' },
         h('div', { class: 'panel-head' },
           h('h2', { class: 'panel-title' }, 'Músicos y partes'),
@@ -562,6 +560,7 @@ export default async function editor(root, { id } = {}) {
   );
   setStep(step);
   for (const input of [key, duration]) input.addEventListener('input', paintSteps);
+  paintLive();
   updatePreview();
   if (!existing) title.focus();
 

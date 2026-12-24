@@ -125,6 +125,8 @@ export function sanitizeSong(input = {}) {
     parts: (Array.isArray(input.parts) ? input.parts : []).slice(0, 300).map(sanitizePart).filter(Boolean),
     // Etiquetas sueltas ("Platillo", "Percu suave"…) ancladas a una línea y columna.
     marks: (Array.isArray(input.marks) ? input.marks : []).slice(0, 300).map(sanitizeMark).filter(Boolean),
+    // Negritas de la letra, guardadas aparte para no correr los acordes.
+    bold: (Array.isArray(input.bold) ? input.bold : []).slice(0, 1000).map(sanitizeBold).filter(Boolean),
     // Duración del tema en segundos (0 = sin tiempo): el desplazamiento automático la usa.
     duration: clampInt(input.duration, 0, 3600, 0),
     // En la papelera desde esta fecha (se borra del todo a los 30 días). null = activo.
@@ -231,6 +233,14 @@ function sanitizeMark(m) {
   // col (caracteres) y dy (alto de línea, negativo = más arriba) la ubican libre respecto de su línea.
   const num = (v, min, max, def) => (Number.isFinite(v) ? Math.round(Math.min(max, Math.max(min, v)) * 100) / 100 : def);
   return { id: str(m.id, 64) || crypto.randomUUID(), line, lineText: str(m.lineText, 1000), col: num(m.col, 0, 500, 0), dy: num(m.dy, -6, 6, MARK_DY), label };
+}
+
+function sanitizeBold(b) {
+  const line = clampInt(b?.line, 0, 100_000, null);
+  const from = clampInt(b?.from, 0, 1000, null);
+  const to = clampInt(b?.to, 0, 1000, null);
+  if (line == null || from == null || to == null || to <= from) return null;
+  return { line, text: str(b.text, 1000), from, to };
 }
 
 function sanitizePart(p) {
