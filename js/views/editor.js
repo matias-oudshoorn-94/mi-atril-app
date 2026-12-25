@@ -5,7 +5,7 @@ import { cachedBands } from '../api.js';
 import { normalizeText, classifyLine } from '../chords.js';
 import { renderSheet, renderEditLines, monoCharRatio } from '../sheet.js';
 import { anchorsFromRanges, rangesFromAnchors, shiftRanges, toggleBold, wordAt } from '../bold.js';
-import { resolveLine, partDialog, renderParts, partCols, partSnippet, snapWords, rangeFromSelection } from '../parts.js';
+import { resolveLine, partDialog, renderParts, partCols, partSnippet, snapWords, trackSelection } from '../parts.js';
 import { musicianDialog, freeColor } from '../musicians.js';
 import { markDialog, enableMarkDrag, markSource } from '../marks.js';
 import { categoryField, categoriesOf } from '../categories.js';
@@ -242,10 +242,17 @@ export default async function editor(root, { id } = {}) {
       },
     });
   }
-  function recordSelection() {
-    const r = rangeFromSelection(preview);
-    if (!r) { toast('Seleccioná en la hoja las líneas que querés grabar, o usá el 🎤 de cada estrofa.'); return; }
+  // Lo seleccionado en la hoja (en el iPad se pierde al tocar el botón: se recuerda).
+  const sheetSelection = trackSelection(preview);
+  const takeSelection = () => {
+    const r = sheetSelection.get();
+    sheetSelection.clear();
     window.getSelection()?.removeAllRanges();
+    return r;
+  };
+  function recordSelection() {
+    const r = takeSelection();
+    if (!r) { toast('Seleccioná en la hoja las líneas que querés grabar, o usá el 🎤 de cada estrofa.'); return; }
     record(r.from, r.to);
   }
 
@@ -317,11 +324,10 @@ export default async function editor(root, { id } = {}) {
   }
   /** "Asignar parte" con lo seleccionado en la hoja: palabras o líneas. */
   function assignSelection() {
-    const r = rangeFromSelection(preview);
+    const r = takeSelection();
     if (!r) { toast('Seleccioná en la hoja las palabras o líneas de la parte, o usá la etiqueta 🏷 de cada estrofa.'); return; }
     const lines = currentLines();
     const cols = snapWords(lines, r.from, r.fromCol, r.to, r.toCol);
-    window.getSelection()?.removeAllRanges();
     assignPart(r.from, r.to, cols);
   }
   async function editPart(part) {
@@ -575,6 +581,7 @@ export default async function editor(root, { id } = {}) {
     cleanup: () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
       previewResize?.disconnect();
+      sheetSelection.stop();
       stopPlayback();
       // Audios de un tema nuevo que nunca se guardó: no dejar huérfanos.
       if (!existing && !savedOnce) clips.discardForSong(song.id).catch(() => {});

@@ -129,6 +129,30 @@ export function rangeFromSelection(body) {
   return { from: Number(startLn.dataset.i), fromCol, to: Number(endLn.dataset.i), toCol };
 }
 
+/**
+ * Recuerda lo último seleccionado en `body`. En el iPad, tocar un botón borra la
+ * selección antes de que el botón la lea: si se perdió recién (al tocar), vale la anterior.
+ * Devuelve { get, stop }.
+ */
+export function trackSelection(body, { grace = 1500 } = {}) {
+  let last = null; // { range, lostAt }
+  const onChange = () => {
+    const range = rangeFromSelection(body);
+    if (range) last = { range, lostAt: 0 };
+    else if (last && !last.lostAt) last.lostAt = Date.now();
+  };
+  document.addEventListener('selectionchange', onChange);
+  return {
+    get() {
+      const now = rangeFromSelection(body);
+      if (now) return now;
+      return last && (!last.lostAt || Date.now() - last.lostAt < grace) ? last.range : null;
+    },
+    clear() { last = null; },
+    stop() { document.removeEventListener('selectionchange', onChange); },
+  };
+}
+
 /** Extiende un rango para incluir pares completos (acordes + letra) usando el DOM renderizado. */
 export function expandRange(body, from, to) {
   const first = body.querySelector(`.ln[data-i="${from}"]`)?.closest('.pair')?.firstElementChild;
