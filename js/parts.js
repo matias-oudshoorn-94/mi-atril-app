@@ -153,6 +153,23 @@ export function trackSelection(body, { grace = 1500 } = {}) {
   };
 }
 
+/**
+ * Otras apariciones idénticas de las líneas [from, to] (el coro que se repite):
+ * devuelve dónde empieza cada una. Solo si hay letra adentro.
+ */
+export function repeatsOf(lines, from, to) {
+  const block = lines.slice(from, to + 1);
+  if (!block.some((l) => isLyric(l) && l.trim())) return [];
+  const n = block.length;
+  const out = [];
+  for (let i = 0; i + n <= lines.length; i++) {
+    if (i + n - 1 >= from && i <= to) continue; // se pisa con la original
+    if (out.length && i <= out[out.length - 1] + n - 1) continue; // se pisa con otra repetición
+    if (block.every((l, k) => lines[i + k] === l)) out.push(i);
+  }
+  return out;
+}
+
 /** Extiende un rango para incluir pares completos (acordes + letra) usando el DOM renderizado. */
 export function expandRange(body, from, to) {
   const first = body.querySelector(`.ln[data-i="${from}"]`)?.closest('.pair')?.firstElementChild;
@@ -195,8 +212,9 @@ const place = (el, x, y, w, ht) => {
  * - Quien canta: corchete "[" del color del músico que abarca las líneas, con el nombre al costado.
  * - Coros: subrayado de la letra del color de cada músico, con el nombre al final de la primera línea.
  * @param boxes  Map índice → caja de línea (relativa a la superficie)
+ * @param underlineTags  si los subrayados llevan el cartel con quién canta (en el atril, no)
  */
-export function renderParts(layerEl, parts, { boxes, lines, musicianById, filter, em }) {
+export function renderParts(layerEl, parts, { boxes, lines, musicianById, filter, em, underlineTags = true }) {
   const root = layerEl.parentElement;
   const base = layerEl.getBoundingClientRect();
   const nodes = [];
@@ -236,7 +254,7 @@ export function renderParts(layerEl, parts, { boxes, lines, musicianById, filter
             nodes.push(u);
           });
         }
-        if (!tagged && rects.length) {
+        if (underlineTags && !tagged && rects.length) {
           // El cartel va al final de la línea, así no tapa el resto de la letra.
           const lineEnd = textRange(el, 0, text.trimEnd().length)?.getClientRects();
           const r = lineEnd?.length ? lineEnd[lineEnd.length - 1] : rects[rects.length - 1];

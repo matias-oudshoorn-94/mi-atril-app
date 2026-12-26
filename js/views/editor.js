@@ -2,14 +2,15 @@ import { h, icon, iconButton, toolButton, toast, undoToast, confirmDialog, debou
 import { songs, clips, moveSongToBand } from '../db.js';
 import { currentSpace, bandName, pickBand } from '../space.js';
 import { cachedBands } from '../api.js';
-import { normalizeText, classifyLine } from '../chords.js';
+import { normalizeText, classifyLine, transposeLine, transposeChord, isChord } from '../chords.js';
 import { renderSheet, renderEditLines, monoCharRatio } from '../sheet.js';
 import { anchorsFromRanges, rangesFromAnchors, shiftRanges, toggleBold, wordAt } from '../bold.js';
-import { resolveLine, partDialog, renderParts, partCols, partSnippet, snapWords, trackSelection } from '../parts.js';
+import { resolveLine, partDialog, renderParts, partCols, partSnippet, snapWords, trackSelection, repeatsOf } from '../parts.js';
 import { musicianDialog, freeColor } from '../musicians.js';
 import { markDialog, enableMarkDrag, markSource } from '../marks.js';
 import { categoryField, categoriesOf } from '../categories.js';
 import { trashWithUndo } from './trash.js';
+import { markSeen } from '../seen.js';
 import { canRecord, recordDialog, playButton, stopPlayback, formatTime } from '../audio.js';
 
 const PLACEHOLDER = `Pegá acá la letra con acordes, por ejemplo:
@@ -21,8 +22,7 @@ entonces te he buscado entre sueños`;
 
 const STEP_KEY = 'mi-atril:editor-step';
 const STEPS = [
-  { id: 'letra', label: 'Letra', icon: 'paste', hint: 'Pegá o escribí la letra con acordes directo en la hoja: los acordes se pintan solos. Para resaltar palabras, seleccionalas y tocá “Negrita”.' },
-  { id: 'datos', label: 'Datos', icon: 'note', hint: 'Tono, duración (con la duración la hoja baja sola al tocar) y categorías para encontrarlo rápido.' },
+  { id: 'letra', label: 'Letra', icon: 'paste', hint: 'Pegá o escribí la letra con acordes directo en la hoja: los acordes se pintan solos. Para resaltar palabras, seleccionalas y tocá “Negrita”. Con la duración, la hoja baja sola al tocar.' },
   {
     id: 'partes', label: 'Partes y etiquetas', icon: 'tag', needsSaved: true,
     hint: 'Quién canta cada parte: tocá la etiqueta 🏷 de una estrofa, o seleccioná palabras o líneas en la hoja y “Asignar parte”. Para una etiqueta (“Platillo”, “Break”…) arrastrá “+ Etiqueta” a la hoja, soltala donde va y escribí el nombre.',
@@ -39,6 +39,7 @@ export default async function editor(root, { id } = {}) {
   const existing = id ? await songs.get(id) : null;
   if (id && !existing) { toast('Ese tema no existe.'); location.replace('#/'); return; }
   if (existing?.deletedAt) { toast('Ese tema está en la papelera.'); location.replace('#/papelera'); return; }
+  if (existing) markSeen(existing.id); // ya no es "nuevo" ni "cambió" en el listado
 
   const song = existing ? structuredClone(existing) : { id: crypto.randomUUID(), title: '', artist: '', key: '', content: '', bandId: currentSpace() };
   let dirty = false;
@@ -137,6 +138,28 @@ export default async function editor(root, { id } = {}) {
     text.value = value;
     boldRanges = rangesFromAnchors(value, anchors);
     textChanged();
+  }
+  /**
+   * Cambia el tono del tema para siempre: transpone las líneas de acordes y el tono.
+   * Las partes, etiquetas y audios anclados a esas líneas siguen en su lugar.
+   */
+  function transposeSong(delta) {
+    const before = normalizeText(text.value).split('\n');
+    const value = text.value.split('\n').map((l) => (classifyLine(l) === 'chords' ? transposeLine(l, delta) : l)).join('\n');
+    if (value === text.value) { toast('Este tema no tiene acordes para transponer.'); return; }
+    replaceAllText(value);
+    const after = normalizeText(value).split('\n');
+    const reanchor = (i, t) => { const at = resolveLine(i, t, before); return { at, text: after[at] ?? t }; };
+    parts = parts.map((p) => {
+      const a = reanchor(p.from, p.fromText);
+      const b = reanchor(p.to, p.toText);
+      return { ...p, from: a.at, fromText: a.text, to: b.at, toText: b.text };
+    });
+    marks = marks.map((m) => { const a = reanchor(m.line, m.lineText); return { ...m, line: a.at, lineText: a.text }; });
+    if (key.value.trim() && isChord(key.value.trim())) key.value = transposeChord(key.value.trim(), delta);
+    markDirty();
+    updatePreview();
+    toast(`Tono ${delta > 0 ? 'subido' : 'bajado'} medio tono${key.value.trim() ? `: ahora está en ${key.value.trim()}` : ''}. Acordate de guardar.`);
   }
   function toggleBoldSelection() {
     let a = Math.min(text.selectionStart, text.selectionEnd);
@@ -312,15 +335,23 @@ export default async function editor(root, { id } = {}) {
     const result = await partDialog({ musicians: available(), preview: previewOf(from, to, lines, cols) });
     if (!result || result === 'delete') return;
     keepReferenced(result.who);
-    parts = [...parts, {
-      id: crypto.randomUUID(), from, to, fromText: lines[from] ?? '', toText: lines[to] ?? '',
+    const partAt = (at) => ({
+      id: crypto.randomUUID(), from: at, to: at + (to - from), fromText: lines[at] ?? '', toText: lines[at + (to - from)] ?? '',
       ...(cols.fromCol != null && { fromCol: cols.fromCol }), ...(cols.toCol != null && { toCol: cols.toCol }),
       ...result, updatedAt: Date.now(),
-    }]
-      .sort((a, b) => a.from - b.from);
+    });
+    let added = [partAt(from)];
+    // El coro se repite igual: ofrecer asignarlo en todas sus apariciones de una vez.
+    const repeats = repeatsOf(lines, from, to).filter((at) => !parts.some((p) => p.from === at && p.label === result.label));
+    if (repeats.length) {
+      const names = namesOf({ who: result.who });
+      const all = await confirmDialog(`Esto aparece ${repeats.length === 1 ? 'otra vez' : `${repeats.length} veces más`} en el tema. ¿Asignar “${result.label}${names ? ` · ${names}` : ''}” en todas?`, { ok: 'Sí, en todas', cancel: 'Solo acá' });
+      if (all) added = added.concat(repeats.map(partAt));
+    }
+    parts = [...parts, ...added].sort((a, b) => a.from - b.from);
     markDirty();
     updatePreview();
-    toast(`${result.label} asignado. Acordate de guardar.`);
+    toast(`${result.label} asignado${added.length > 1 ? ` en ${added.length} lugares` : ''}. Acordate de guardar.`);
   }
   /** "Asignar parte" con lo seleccionado en la hoja: palabras o líneas. */
   function assignSelection() {
@@ -415,7 +446,7 @@ export default async function editor(root, { id } = {}) {
   async function save({ goTo } = {}) {
     if (!title.value.trim()) { title.focus(); return toast('Ponele un nombre al tema.'); }
     const seconds = parseDuration(duration.value);
-    if (seconds == null) { setStep('datos'); duration.focus(); return toast('Escribí la duración como minutos:segundos, por ejemplo 3:30.'); }
+    if (seconds == null) { setStep('letra'); duration.focus(); return toast('Escribí la duración como minutos:segundos, por ejemplo 3:30.'); }
     const saved = await songs.put({
       ...song,
       title: title.value,
@@ -503,7 +534,6 @@ export default async function editor(root, { id } = {}) {
   function paintSteps() {
     const done = {
       letra: !!text.value.trim(),
-      datos: !!(key.value.trim() || duration.value.trim() || categories.length),
       partes: parts.length > 0 || marks.length > 0,
       audios: songClips.length > 0,
     };
@@ -526,17 +556,14 @@ export default async function editor(root, { id } = {}) {
         existing && toolButton('trash', 'Papelera', remove, { label: 'Mandar el tema a la papelera', cls: 'is-danger' }),
         h('button', { type: 'button', class: 'btn btn-red', onclick: () => save() }, icon('check'), 'Guardar'))),
     append(stepped,
+      // Los datos van arriba, a la vista: nombre, artista, tono y duración.
       h('div', { class: 'fields fields-main' },
         field('Tema', title),
-        field('Artista', artist)),
+        field('Artista', artist),
+        field('Tono', key),
+        field('Duración (min:seg)', duration)),
       h('nav', { class: 'steps', 'aria-label': 'Pasos' }, stepButtons),
       stepHint,
-      h('div', { class: 'step-datos' },
-        h('div', { class: 'fields fields-datos' },
-          field('Tono', key),
-          field('Duración (min:seg)', duration)),
-        categoriesField,
-        spaceRow),
       locked('partes'),
       locked('audios'),
       // Una sola hoja: en "Letra" se escribe sobre ella; en "Partes" y "Audios" se ve tal cual el atril.
@@ -545,11 +572,16 @@ export default async function editor(root, { id } = {}) {
           h('button', { type: 'button', class: 'btn btn-teal btn-sm step-letra', onclick: pasteFromClipboard }, icon('paste', 18), 'Pegar'),
           h('button', { type: 'button', class: 'btn btn-ghost btn-sm step-letra bold-btn', onclick: toggleBoldSelection, onpointerdown: (e) => e.preventDefault(), title: 'Negrita (⌘B)', 'aria-label': 'Negrita en lo seleccionado' }, h('b', { class: 'bold-glyph' }, 'B'), 'Negrita'),
           h('button', { type: 'button', class: 'btn btn-ghost btn-sm step-letra', onclick: tidy }, icon('fit', 16), 'Ordenar texto'),
+          h('div', { class: 'control-group tone-group step-letra', role: 'group', 'aria-label': 'Cambiar el tono del tema' },
+            h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => transposeSong(-1), title: 'Bajar medio tono (cambia los acordes del tema)' }, '♭ Bajar'),
+            h('span', { class: 'tone-label' }, 'Tono'),
+            h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => transposeSong(1), title: 'Subir medio tono (cambia los acordes del tema)' }, '♯ Subir')),
           existing && h('button', { type: 'button', class: 'btn btn-teal btn-sm step-partes', onclick: assignSelection, onpointerdown: (e) => e.preventDefault(), title: 'Seleccioná palabras o líneas en la hoja y tocá acá' }, icon('tag', 16), 'Asignar parte'),
           markSourceEl,
           canRecordHere && h('button', { type: 'button', class: 'btn btn-teal btn-sm step-audios', onclick: recordSelection, onpointerdown: (e) => e.preventDefault() }, icon('mic', 16), 'Grabar selección')),
         liveSheet,
         h('div', { class: 'sheet-view' }, previewSheet)),
+      h('div', { class: 'editor-extra step-letra' }, categoriesField, spaceRow),
       existing && h('section', { class: 'panel clips-panel step-partes' },
         h('div', { class: 'panel-head' },
           h('h2', { class: 'panel-title' }, 'Músicos y partes'),
@@ -565,6 +597,10 @@ export default async function editor(root, { id } = {}) {
       h('div', { class: 'step-nav' }, prevBtn, h('span', { class: 'step-nav-gap' }), nextBtn, finishBtn)),
   );
   setStep(step);
+  // La barra de la hoja queda pegada justo debajo de la barra de arriba (su alto cambia según el equipo).
+  const topbarEl = root.querySelector('.topbar');
+  const topbarResize = new ResizeObserver(() => stepped.style.setProperty('--topbar-h', `${topbarEl.offsetHeight}px`));
+  topbarResize.observe(topbarEl);
   for (const input of [key, duration]) input.addEventListener('input', paintSteps);
   paintLive();
   updatePreview();
@@ -581,6 +617,7 @@ export default async function editor(root, { id } = {}) {
     cleanup: () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
       previewResize?.disconnect();
+      topbarResize.disconnect();
       sheetSelection.stop();
       stopPlayback();
       // Audios de un tema nuevo que nunca se guardó: no dejar huérfanos.

@@ -1,41 +1,22 @@
-import { h, icon, iconButton, toolButton, setCaption, toast, confirmDialog, debounce, avatar } from '../ui.js';
+import { h, icon, iconButton, toolButton, setCaption, toast, debounce } from '../ui.js';
 import { songs, annotations, projects } from '../db.js';
 import { transposeChord, isChord, longestLine, normalizeText } from '../chords.js';
-import { renderParts, partDialog, resolveLine, expandRange, stanzaRange, partCols, partSnippet } from '../parts.js';
+import { renderParts } from '../parts.js';
 import { renderSheet, fitFontSize, monoCharRatio } from '../sheet.js';
-import { createInkLayer, PEN_COLORS, HL_COLORS, PEN_SIZES } from '../ink.js';
 import { formatTime } from '../audio.js';
 import { voiceSupported, createMatcher, createListener } from '../follow.js';
 import { isNative } from '../env.js';
+import { showFor, endShow, remainingText } from '../show.js';
+import { markSeen } from '../seen.js';
 
 const THEME_KEY = 'mi-atril:theme';
-const INK_PREFS_KEY = 'mi-atril:ink';
 const TOOLBAR_HIDE_MS = 3500;
-
-const COLOR_NAMES = {
-  ink: 'Tinta', '#c0392b': 'Rojo', '#0f766e': 'Verde petróleo', '#1d4ed8': 'Azul', '#7e22ce': 'Violeta', '#c2410c': 'Naranja',
-  '#facc15': 'Amarillo', '#4ade80': 'Verde', '#f472b6': 'Rosa', '#38bdf8': 'Celeste', '#fb923c': 'Naranja',
-};
-
-const withColor = (c, el) => { if (c !== 'ink') el.style.backgroundColor = c; return el; };
+const SIDES_HINT_KEY = 'mi-atril:hint-sides';
 
 function navButton(iconName, caption, label, href) {
   return href
     ? toolButton(iconName, caption, null, { label, href })
     : h('button', { type: 'button', class: 'lbl-btn', 'aria-label': label, title: label, disabled: true }, icon(iconName, 20), h('span', { class: 'lbl-cap' }, caption));
-}
-
-function loadInkPrefs() {
-  let saved = {};
-  try { saved = JSON.parse(localStorage.getItem(INK_PREFS_KEY)) || {}; } catch { /* prefs corruptas */ }
-  return {
-    tool: ['pen', 'hl', 'eraser', 'part'].includes(saved.tool) ? saved.tool : 'pen',
-    penColor: PEN_COLORS.includes(saved.penColor) ? saved.penColor : PEN_COLORS[0],
-    hlColor: HL_COLORS.includes(saved.hlColor) ? saved.hlColor : HL_COLORS[0],
-    penSize: PEN_SIZES[saved.penSize] ? saved.penSize : 'medio',
-    finger: saved.finger === true,
-    hinted: saved.hinted === true,
-  };
 }
 
 export default async function reader(root, { id, projectId }) {
@@ -49,31 +30,28 @@ export default async function reader(root, { id, projectId }) {
   const LAYER = project ? project.id : 'personal';
   const musicians = project?.musicians ?? [];
   const musicianById = new Map(musicians.map((m) => [m.id, m]));
-  const setIds = project ? (await Promise.all(project.songIds.map((sid) => songs.get(sid)))).filter((s) => s && !s.deletedAt).map((s) => s.id) : [];
+  const setSongs = project ? (await Promise.all(project.songIds.map((sid) => songs.get(sid)))).filter((s) => s && !s.deletedAt) : [];
+  const setIds = setSongs.map((s) => s.id);
   const position = setIds.indexOf(song.id);
   const songHref = (sid) => `#/proyecto/${project.id}/tema/${sid}`;
   const prevHref = position > 0 ? songHref(setIds[position - 1]) : null;
   const nextHref = position >= 0 && position < setIds.length - 1 ? songHref(setIds[position + 1]) : null;
+  const nextSong = nextHref ? setSongs[position + 1] : null;
+  // Modo show: arrancó desde el proyecto ("Arrancar show").
+  const show = project && showFor(project.id);
+  const remaining = show ? remainingText(setSongs.slice(position)) : '';
+  markSeen(song.id); // ya no es "nuevo" ni "cambió" en el listado
 
-  // "Ver: Todos / Solo Juan" y "Marcando como: Juan", recordados por proyecto en este dispositivo.
+  // "Ver: Todos / Solo Juan", recordado por proyecto en este dispositivo.
   const filterKey = project && `mi-atril:filter:${project.id}`;
-  const whoKey = project && `mi-atril:who:${project.id}`;
   let filter = project && musicianById.has(localStorage.getItem(filterKey)) ? localStorage.getItem(filterKey) : 'all';
-  let who = project && musicianById.has(localStorage.getItem(whoKey)) ? localStorage.getItem(whoKey) : null;
 
-  let saved = await annotations.get(song.id, LAYER);
-  // Las marcas de la capa del proyecto son de la banda si el proyecto lo es; la personal nunca se comparte.
-  const layerBand = project ? project.bandId ?? null : null;
-  // Todo lo que se vio en pantalla: si desaparece, se borró acá y hay que avisarle a la banda.
-  const seenStrokes = new Set((saved.strokes || []).map((s) => s.id));
-  const seenParts = new Set((saved.parts || []).map((p) => p.id));
+  // Partes que se asignaron dentro del proyecto (solo se ven en el proyecto).
+  const saved = await annotations.get(song.id, LAYER);
 
   const view = { fontSize: null, columns: 1, transpose: 0, scrollSpeed: 6, scrollMode: 'time', ...song.view };
   const lines = normalizeText(song.content).split('\n');
   let theme = localStorage.getItem(THEME_KEY) || 'paper';
-  let annotating = false;
-  const inkPrefs = loadInkPrefs();
-  if (!project && inkPrefs.tool === 'part') inkPrefs.tool = 'pen'; // "parte" solo existe en proyectos
 
   // Partes del tema (de la edición): se ven en todos lados. Las del proyecto, solo en el proyecto.
   const songParts = song.parts || [];
@@ -91,44 +69,45 @@ export default async function reader(root, { id, projectId }) {
       h('h1', { class: 'sheet-title' }, song.title),
       (song.artist || song.key) && h('p', { class: 'sheet-meta' },
         song.artist, song.artist && song.key ? ' · ' : '', song.key && h('span', { class: 'sheet-key' }))),
-    surface);
+    surface,
+    project && nextUpCard());
 
-  // ── Tinta ──
+  /** Al final de la hoja: qué tema sigue (o el fin del proyecto / del show). */
+  function nextUpCard() {
+    if (nextSong) {
+      return h('section', { class: 'next-up' },
+        h('div', { class: 'next-up-text' },
+          h('span', { class: 'next-up-kicker' }, 'Sigue'),
+          h('strong', { class: 'next-up-title' }, nextSong.title),
+          h('span', { class: 'next-up-meta' }, [nextSong.key && `Tono ${nextSong.key}`, nextSong.duration > 0 && formatTime(nextSong.duration), remaining && `Show: ${remaining}`].filter(Boolean).join(' · '))),
+        h('a', { class: 'btn btn-red btn-lg next-up-go', href: nextHref }, 'Siguiente tema', icon('next', 20)));
+    }
+    return h('section', { class: 'next-up is-last' },
+      h('div', { class: 'next-up-text' },
+        h('span', { class: 'next-up-kicker' }, show ? '¡Fin del show!' : 'Último tema'),
+        h('strong', { class: 'next-up-title' }, show ? 'Muy bien tocado 👏' : project.name)),
+      show
+        ? h('button', { type: 'button', class: 'btn btn-teal btn-lg', onclick: finishShow }, icon('check', 20), 'Terminar show')
+        : h('a', { class: 'btn btn-ghost btn-lg', href: `#/proyecto/${project.id}` }, icon('back', 20), 'Volver al proyecto'));
+  }
+  function finishShow() {
+    endShow();
+    location.hash = `#/proyecto/${project.id}`;
+  }
+
   let currentSize = 18;
-  // Trazos y partes se guardan juntos en el mismo registro de la capa.
-  const writeAnnotations = () => {
-    const strokes = ink.strokes;
-    for (const s of strokes) seenStrokes.add(s.id);
-    for (const p of parts) seenParts.add(p.id);
-    const liveS = new Set(strokes.map((s) => s.id));
-    const liveP = new Set(parts.map((p) => p.id));
-    return annotations.put({
-      songId: song.id, layer: LAYER, bandId: layerBand, strokes, parts,
-      deletedStrokes: [...(saved.deletedStrokes || []), ...[...seenStrokes].filter((x) => !liveS.has(x))],
-      deletedParts: [...(saved.deletedParts || []), ...[...seenParts].filter((x) => !liveP.has(x))],
-    }).then((rec) => { if (rec) saved = rec; return rec; });
-  };
-  let editSeq = 0;
-  const saveInk = debounce(() => {
-    const seq = ++editSeq;
-    writeAnnotations()
-      .then(() => { if (seq === editSeq) inkDirty = false; })
-      .catch(() => toast('No se pudieron guardar las anotaciones.'));
-  }, 500);
-  let inkDirty = false;
-  const ink = createInkLayer(surface, {
-    getEm: () => currentSize,
-    getLines: () => lines,
-    onChange: () => { inkDirty = true; editSeq++; saveInk(); updateHistoryButtons(); drawParts(); },
-    onSelectLines: (range) => selectLines(range),
-    styleFor: (stroke) => {
-      const m = stroke.who && musicianById.get(stroke.who);
-      // Las marcas generales (sin músico) se ven siempre; las de otro músico se ocultan al filtrar.
-      const visible = filter === 'all' || !m || m.id === filter;
-      return { visible, color: m ? m.color : stroke.color };
-    },
-  });
-  ink.setWho(who);
+  /** Caja de cada línea dibujada, relativa a la hoja: Map índice → { i, x, y, w, h }. */
+  function lineBoxes() {
+    const boxes = new Map();
+    const base = surface.getBoundingClientRect();
+    for (const el of surface.querySelectorAll('.ln[data-i]')) {
+      const r = el.getBoundingClientRect();
+      if (!r.width && !r.height) continue;
+      const i = Number(el.dataset.i);
+      boxes.set(i, { i, x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height });
+    }
+    return boxes;
+  }
 
   // ── Barra superior (se oculta sola para no tapar la letra) ──
   const columnsBtn = toolButton('columns', '2 columnas', () => { view.columns = view.columns === 1 ? 2 : 1; persist(); layout(); });
@@ -144,7 +123,6 @@ export default async function reader(root, { id, projectId }) {
     onchange: () => {
       filter = filterSelect.value;
       localStorage.setItem(filterKey, filter);
-      ink.render();
       drawParts();
     },
   },
@@ -152,157 +130,77 @@ export default async function reader(root, { id, projectId }) {
   musicians.map((m) => h('option', { value: m.id }, `Ver: ${m.name}`)));
   if (filterSelect) filterSelect.value = filter;
 
-  const toolbar = h('header', { class: 'reader-toolbar' },
-    toolButton('back', project ? 'Proyecto' : 'Temas', null, { label: project ? 'Volver al proyecto' : 'Volver a mis temas', href: project ? `#/proyecto/${project.id}` : '#/' }),
-    h('span', { class: 'reader-toolbar-title' }, project ? `${position + 1}/${setIds.length} · ${song.title}` : song.title),
-    h('div', { class: 'reader-controls' },
-      project && h('div', { class: 'control-group', 'aria-label': 'Lista de temas' },
-        navButton('prev', 'Anterior', 'Tema anterior', prevHref),
-        navButton('next', 'Siguiente', 'Tema siguiente', nextHref)),
-      filterSelect,
+  // Pocos botones a la vista; tamaño, tono, columnas y fondo van en el panel "Aa".
+  const viewBtn = toolButton(null, 'Vista', () => toggleViewPanel(), { glyph: 'Aa', label: 'Tamaño, tono y vista' });
+  const viewPanel = h('div', { class: 'view-panel', hidden: true, role: 'dialog', 'aria-label': 'Tamaño, tono y vista' },
+    h('div', { class: 'view-row' },
+      h('span', { class: 'view-row-label' }, 'Letra'),
       h('div', { class: 'control-group', 'aria-label': 'Tamaño de letra' },
         toolButton(null, 'Achicar', () => resize(-2), { glyph: 'A−', label: 'Achicar letra' }),
         toolButton('fit', 'Ajustar', () => { view.fontSize = null; persist(); layout(); }, { label: 'Ajustar la letra al ancho' }),
         sizeLabel,
-        toolButton(null, 'Agrandar', () => resize(2), { glyph: 'A+', label: 'Agrandar letra' })),
+        toolButton(null, 'Agrandar', () => resize(2), { glyph: 'A+', label: 'Agrandar letra' }))),
+    h('div', { class: 'view-row' },
+      h('span', { class: 'view-row-label' }, 'Tono'),
       h('div', { class: 'control-group', 'aria-label': 'Transponer' },
         toolButton(null, 'Bajar', () => transpose(-1), { glyph: '♭', label: 'Bajar medio tono' }),
         keyLabel,
-        toolButton(null, 'Subir', () => transpose(1), { glyph: '♯', label: 'Subir medio tono' })),
+        toolButton(null, 'Subir', () => transpose(1), { glyph: '♯', label: 'Subir medio tono' }))),
+    h('div', { class: 'view-row' },
       h('div', { class: 'control-group' },
         columnsBtn,
         themeBtn,
-        canFullscreen && toolButton('expand', 'Pantalla', toggleFullscreen, { label: 'Pantalla completa' }),
-        toolButton('edit', 'Editar', null, { label: 'Editar el tema', href: `#/tema/${song.id}/editar` }))),
+        canFullscreen && toolButton('expand', 'Pantalla', toggleFullscreen, { label: 'Pantalla completa' }))),
+    filterSelect && h('div', { class: 'view-row' }, filterSelect),
+    show && h('div', { class: 'view-row' }, h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: finishShow }, icon('close', 16), 'Terminar show')));
+  function toggleViewPanel(open = viewPanel.hidden) {
+    viewPanel.hidden = !open;
+    viewBtn.setAttribute('aria-expanded', String(open));
+    if (open) { clearTimeout(hideTimer); stage.classList.remove('toolbar-hidden'); } else showToolbar();
+  }
+
+  const toolbar = h('header', { class: 'reader-toolbar' },
+    toolButton('back', project ? 'Proyecto' : 'Temas', null, { label: project ? 'Volver al proyecto' : 'Volver a mis temas', href: project ? `#/proyecto/${project.id}` : '#/' }),
+    h('span', { class: 'reader-toolbar-title' }, project ? `${position + 1}/${setIds.length} · ${song.title}${remaining ? ` · ${remaining}` : ''}` : song.title),
+    project && h('div', { class: 'control-group', 'aria-label': 'Lista de temas' },
+      navButton('prev', 'Anterior', 'Tema anterior', prevHref),
+      navButton('next', 'Siguiente', 'Tema siguiente', nextHref)),
+    viewBtn,
     toolButton('autoscroll', 'Auto-scroll', () => toggleScrollPanel(), { label: 'Desplazamiento automático' }),
-    h('button', { type: 'button', class: 'btn btn-red btn-sm annotate-btn', onclick: () => setAnnotating(true) }, icon('draw', 18), h('span', { class: 'hide-sm' }, 'Anotar')),
+    // Un solo botón para pasar al modo edición (letra, datos, partes y audios).
+    h('a', { class: 'btn btn-red btn-sm edit-btn', href: `#/tema/${song.id}/editar`, 'aria-label': 'Editar el tema', title: 'Editar el tema' }, icon('edit', 18), h('span', {}, 'Editar')),
   );
 
-  // ── Paleta de anotación ──
-  const toolButtons = {};
-  const toolBtn = (tool, iconName, caption, label) => (toolButtons[tool] = toolButton(iconName, caption, () => selectTool(tool), { label, cls: 'tool-btn' }));
-  const swatches = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Color' });
-  // En proyectos: quién marca. Con un músico elegido, el color es el suyo.
-  const whoPicker = project && musicians.length > 0 && h('div', { class: 'who-picker', role: 'radiogroup', 'aria-label': 'Marcando como' });
-  const sizes = h('div', { class: 'sizes', role: 'radiogroup', 'aria-label': 'Grosor' },
-    Object.keys(PEN_SIZES).map((s) => h('button', {
-      type: 'button', class: 'size-btn', role: 'radio', dataset: { size: s }, 'aria-label': `Trazo ${s}`, title: `Trazo ${s}`,
-      onclick: () => { inkPrefs.penSize = s; ink.setPenSize(s); savePrefs(); renderPaletteState(); },
-    }, h('span', { class: `size-dot size-${s}` }))));
-  const undoBtn = toolButton('undo', 'Deshacer', () => ink.undo());
-  const redoBtn = toolButton('redo', 'Rehacer', () => ink.redo());
-  const fingerBtn = toolButton('hand', 'Con el dedo', () => {
-    inkPrefs.finger = !inkPrefs.finger;
-    ink.setFingerDraws(inkPrefs.finger);
-    savePrefs();
-    renderPaletteState();
-    toast(inkPrefs.finger ? 'Ahora el dedo dibuja. Para scrollear, desactivalo.' : 'El dedo vuelve a scrollear; dibujá con el Pencil.');
-  });
-  const clearBtn = toolButton('trash', 'Borrar todo', async () => {
-    if (!ink.strokes.length) return;
-    if (await confirmDialog('¿Borrar todas las anotaciones de este tema?', { ok: 'Borrar todo', danger: true })) ink.clear();
-  }, { label: 'Borrar todas las anotaciones', cls: 'is-danger' });
-
-  const palette = h('div', { class: 'ink-palette', role: 'toolbar', 'aria-label': 'Herramientas de anotación' },
-    h('div', { class: 'palette-group' },
-      toolBtn('pen', 'draw', 'Lapicera'),
-      toolBtn('hl', 'highlighter', 'Resaltador'),
-      toolBtn('eraser', 'eraser', 'Borrador'),
-      project && toolBtn('part', 'tag', 'Parte', 'Asignar parte (coro, solo…)')),
-    whoPicker && h('div', { class: 'palette-group palette-style' }, whoPicker),
-    h('div', { class: 'palette-group palette-style' }, swatches, sizes),
-    h('div', { class: 'palette-group' }, undoBtn, redoBtn, fingerBtn, clearBtn),
-    h('button', { type: 'button', class: 'btn btn-teal btn-sm', onclick: () => setAnnotating(false) }, icon('check', 18), 'Listo'));
-
-  function selectTool(tool) {
-    inkPrefs.tool = tool;
-    ink.setTool(tool);
-    savePrefs();
-    renderPaletteState();
-  }
-
-  function renderPaletteState() {
-    for (const [t, btn] of Object.entries(toolButtons)) btn.setAttribute('aria-pressed', String(t === inkPrefs.tool));
-    const isHl = inkPrefs.tool === 'hl';
-    const colors = isHl ? HL_COLORS : PEN_COLORS;
-    const selected = isHl ? inkPrefs.hlColor : inkPrefs.penColor;
-    swatches.hidden = inkPrefs.tool === 'eraser' || inkPrefs.tool === 'part' || !!who;
-    sizes.hidden = inkPrefs.tool !== 'pen';
-    if (whoPicker) {
-      const option = (m) => h('button', {
-        type: 'button', role: 'radio', class: 'who-btn', 'aria-checked': String((m?.id ?? null) === who),
-        'aria-label': m ? `Marcar como ${m.name}` : 'Marca general', title: m ? m.name : 'General',
-        onclick: () => {
-          who = m?.id ?? null;
-          ink.setWho(who);
-          if (who) localStorage.setItem(whoKey, who); else localStorage.removeItem(whoKey);
-          renderPaletteState();
-        },
-      }, m ? avatar(m, 'sm') : h('span', { class: 'avatar avatar-sm avatar-general' }, 'Gral'));
-      whoPicker.replaceChildren(option(null), ...musicians.map(option));
-      whoPicker.parentElement.hidden = inkPrefs.tool === 'eraser' || inkPrefs.tool === 'part';
-    }
-    swatches.replaceChildren(...colors.map((c) => withColor(c, h('button', {
-      type: 'button', role: 'radio', class: `swatch${c === 'ink' ? ' swatch-ink' : ''}${isHl ? ' swatch-hl' : ''}`,
-      'aria-checked': String(c === selected), 'aria-label': COLOR_NAMES[c] || c, title: COLOR_NAMES[c] || c,
-      dataset: { color: c },
-      onclick: () => {
-        if (isHl) { inkPrefs.hlColor = c; ink.setHlColor(c); } else { inkPrefs.penColor = c; ink.setPenColor(c); }
-        savePrefs();
-        renderPaletteState();
-      },
-    }))));
-    for (const btn of sizes.children) btn.setAttribute('aria-checked', String(btn.dataset.size === inkPrefs.penSize));
-    fingerBtn.setAttribute('aria-pressed', String(inkPrefs.finger));
-    updateHistoryButtons();
-  }
-  function updateHistoryButtons() {
-    undoBtn.disabled = !ink.canUndo;
-    redoBtn.disabled = !ink.canRedo;
-  }
-  const savePrefs = () => localStorage.setItem(INK_PREFS_KEY, JSON.stringify(inkPrefs));
-
-  function setAnnotating(on) {
-    annotating = on;
-    stage.classList.toggle('annotating', on);
-    ink.setEnabled(on);
-    if (on) {
-      clearTimeout(hideTimer);
-      stage.classList.add('toolbar-hidden');
-      renderPaletteState();
-      if (!inkPrefs.hinted) {
-        toast('Anotá con el Apple Pencil. Con el dedo seguís scrolleando.');
-        inkPrefs.hinted = true;
-        savePrefs();
-      }
-    } else {
-      showToolbar();
-    }
-  }
-
-  ink.setTool(inkPrefs.tool);
-  ink.setPenColor(inkPrefs.penColor);
-  ink.setHlColor(inkPrefs.hlColor);
-  ink.setPenSize(inkPrefs.penSize);
-  ink.setFingerDraws(inkPrefs.finger);
-
-  const stage = h('div', { class: 'reader' }, toolbar, sheet, palette);
+  const stage = h('div', { class: `reader${show ? ' is-show' : ''}` }, toolbar, viewPanel, sheet);
   root.append(stage);
   document.body.classList.add('is-reading');
 
   let hideTimer;
   function showToolbar() {
-    if (annotating) return;
     stage.classList.remove('toolbar-hidden');
     clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => stage.classList.add('toolbar-hidden'), TOOLBAR_HIDE_MS);
+    hideTimer = setTimeout(() => { if (viewPanel.hidden) stage.classList.add('toolbar-hidden'); }, TOOLBAR_HIDE_MS);
   }
-  // Un toque en la hoja muestra/oculta la barra (scrollear no cuenta como toque).
-  sheet.addEventListener('click', () => {
-    if (annotating) return;
+  // Tocar los costados pasa de pantalla (al final, al tema siguiente); el centro muestra/oculta la barra.
+  const page = () => Math.round(window.innerHeight * 0.8);
+  const atBottom = () => window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
+  function pageBy(dir) {
+    if (dir > 0 && atBottom() && nextHref) { location.hash = nextHref; return; }
+    window.scrollBy({ top: dir * page(), behavior: 'smooth' });
+  }
+  sheet.addEventListener('click', (e) => {
+    if (e.target.closest('a, button, select, input')) return;
+    if (!viewPanel.hidden) { toggleViewPanel(false); return; }
+    if (String(window.getSelection?.() || '').trim()) return; // estaba seleccionando texto
+    const x = e.clientX / window.innerWidth;
+    if (x < 0.25 || x > 0.75) { pageBy(x < 0.25 ? -1 : 1); return; }
     if (stage.classList.contains('toolbar-hidden')) showToolbar();
     else { clearTimeout(hideTimer); stage.classList.add('toolbar-hidden'); }
   });
+  if (!localStorage.getItem(SIDES_HINT_KEY)) {
+    localStorage.setItem(SIDES_HINT_KEY, '1');
+    setTimeout(() => toast('Tip: tocá el costado derecho o izquierdo de la hoja para pasar de pantalla.'), 1200);
+  }
   toolbar.addEventListener('pointerdown', showToolbar);
 
   // ── Render y layout ──
@@ -330,7 +228,6 @@ export default async function reader(root, { id, projectId }) {
     // Si la línea más larga no entra (letra agrandada a mano), se corta la línea.
     body.classList.toggle('wrap', longestLine(song.content) * monoCharRatio() * currentSize > width);
     sizeLabel.textContent = view.fontSize == null ? 'Auto' : `${currentSize}`;
-    ink.render();
     drawParts();
   }
 
@@ -344,50 +241,9 @@ export default async function reader(root, { id, projectId }) {
       alsoMatches: musicians.filter((pm) => p.who.some((id) => sameName(songMusicians.find((sm) => sm.id === id)?.name, pm.name))).map((pm) => pm.id),
     }));
     const allMusicians = new Map([...songMusicians.map((m) => [m.id, m]), ...musicianById]);
-    renderParts(partsLayer, [...fromSong, ...parts], { boxes: ink.boxes, lines, musicianById: allMusicians, filter, em: currentSize });
+    // Lo subrayado ya dice que es coro (o la parte de otro): en el atril va sin cartel.
+    renderParts(partsLayer, [...fromSong, ...parts], { boxes: lineBoxes(), lines, musicianById: allMusicians, filter, em: currentSize, underlineTags: false });
   }
-  function partRange(p) {
-    const from = resolveLine(p.from, p.fromText, lines);
-    return { from, to: Math.max(from, resolveLine(p.to, p.toText, lines)) };
-  }
-  const previewOf = (from, to, cols = {}) => partSnippet(lines, from, to, cols.fromCol, cols.toCol);
-  function savePartsNow() {
-    inkDirty = true;
-    editSeq++;
-    saveInk();
-    drawParts();
-  }
-  async function editPart(part) {
-    const { from, to } = partRange(part);
-    const result = await partDialog({ musicians, part, preview: previewOf(from, to, partCols(part, lines, from, to)) });
-    if (result === 'delete') parts = parts.filter((p) => p.id !== part.id);
-    else if (result) parts = parts.map((p) => (p.id === part.id ? { ...p, ...result, updatedAt: Date.now() } : p));
-    else return;
-    savePartsNow();
-  }
-  async function selectLines({ from, to, fromCol = null, toCol = null, tap }) {
-    if (!musicians.length) { toast('Agregá músicos al proyecto para asignarles partes.'); return; }
-    if (tap) {
-      // Tocar una parte existente la edita; tocar otra línea elige su estrofa.
-      const hit = parts.find((p) => { const r = partRange(p); return from >= r.from && from <= r.to; });
-      if (hit) { editPart(hit); return; }
-      ({ from, to } = stanzaRange(body, from));
-    } else if (fromCol == null && toCol == null) {
-      ({ from, to } = expandRange(body, from, to)); // líneas completas: con sus acordes
-    }
-    const cols = tap ? {} : { fromCol, toCol };
-    const initialWho = who ? [who] : filter !== 'all' ? [filter] : [];
-    const result = await partDialog({ musicians, preview: previewOf(from, to, cols), initialWho });
-    if (!result || result === 'delete') return;
-    parts = [...parts, {
-      id: crypto.randomUUID(), from, to, fromText: lines[from] ?? '', toText: lines[to] ?? '',
-      ...(cols.fromCol != null && { fromCol: cols.fromCol }), ...(cols.toCol != null && { toCol: cols.toCol }),
-      ...result, updatedAt: Date.now(),
-    }];
-    savePartsNow();
-    toast(`${result.label} asignado.`);
-  }
-
   function resize(delta) {
     view.fontSize = Math.min(64, Math.max(10, currentSize + delta));
     persist();
@@ -435,7 +291,17 @@ export default async function reader(root, { id, projectId }) {
   let scrollRaf = 0;
   let lastT = 0;
   let carry = 0;
-  const playBtn = h('button', { type: 'button', class: 'icon-btn scroll-play', 'aria-label': 'Empezar a desplazar', onclick: () => setScrolling(!scrolling) }, icon('play'));
+  const playBtn = h('button', { type: 'button', class: 'icon-btn scroll-play', 'aria-label': 'Empezar a desplazar', onclick: () => toggleScroll() }, icon('play'));
+  // En el show, un botón grande siempre a mano para arrancar o pausar.
+  const showPlay = show && h('button', { type: 'button', class: 'show-play', 'aria-label': 'Empezar a desplazar', onclick: () => toggleScroll() }, icon('play', 34));
+  const toggleScroll = () => setScrolling(!scrolling);
+  /** ▶ o ⏸ en los dos botones de play (el del panel y el grande del show). */
+  function paintPlay(busy = scrolling) {
+    for (const b of [playBtn, showPlay].filter(Boolean)) {
+      b.replaceChildren(icon(busy ? 'pause' : 'play', b === showPlay ? 34 : 22));
+      b.setAttribute('aria-label', busy ? 'Pausar' : 'Empezar a desplazar');
+    }
+  }
   const speedLabel = h('span', { class: 'speed-label' });
   const timeLabel = h('span', { class: 'speed-label time-label' });
   const modeBtn = (mode, label) => h('button', { type: 'button', class: 'mode-btn', 'aria-pressed': 'false', dataset: { mode }, onclick: () => setMode(mode) }, label);
@@ -513,8 +379,7 @@ export default async function reader(root, { id, projectId }) {
   function setScrolling(on) {
     scrolling = on;
     cancelAnimationFrame(scrollRaf);
-    playBtn.replaceChildren(icon(on ? 'pause' : 'play'));
-    playBtn.setAttribute('aria-label', on ? 'Pausar' : 'Empezar a desplazar');
+    paintPlay();
     paintTime();
     if (on) {
       if (listener.active) setVoice(false);
@@ -558,7 +423,7 @@ export default async function reader(root, { id, projectId }) {
       if (!matcher.size) { toast('Este tema no tiene letra para seguir.'); return; }
       setScrolling(false);
       // Arranca desde lo que se ve en pantalla.
-      const visible = [...ink.boxes.values()].find((b) => b.y + surface.getBoundingClientRect().top >= window.innerHeight * 0.2);
+      const visible = [...lineBoxes().values()].find((b) => b.y + surface.getBoundingClientRect().top >= window.innerHeight * 0.2);
       matcher.seek(visible ? visible.i : 0);
       listener.start();
       toast('Escuchando… cantá y la hoja te sigue. (Experimental)');
@@ -571,7 +436,7 @@ export default async function reader(root, { id, projectId }) {
   // Si el músico scrollea a mano mientras se sigue la voz, se reubica ahí.
   const onManualScroll = debounce(() => {
     if (!listener.active) return;
-    const visible = [...ink.boxes.values()].find((b) => b.y + surface.getBoundingClientRect().top >= window.innerHeight * 0.2);
+    const visible = [...lineBoxes().values()].find((b) => b.y + surface.getBoundingClientRect().top >= window.innerHeight * 0.2);
     if (visible) matcher.seek(visible.i);
   }, 500);
   window.addEventListener('touchend', onManualScroll, { passive: true });
@@ -580,6 +445,7 @@ export default async function reader(root, { id, projectId }) {
   // Sin tiempo cargado arranca por velocidad (sin cambiar la preferencia guardada).
   setMode(duration ? view.scrollMode : 'speed', { save: false });
   stage.append(scrollPanel);
+  if (showPlay) stage.append(showPlay);
 
   // ── Pantalla siempre encendida mientras se lee ──
   let wakeLock = null;
@@ -594,13 +460,11 @@ export default async function reader(root, { id, projectId }) {
   function onKey(e) {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, dialog')) return;
-    const page = () => Math.round(window.innerHeight * 0.8);
-    const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
     switch (e.key) {
       case 'PageDown': case ' ': case 'ArrowDown':
         e.preventDefault();
         // Al final de la hoja, la pedalera pasa al tema siguiente del proyecto.
-        if (atBottom && nextHref && e.key !== 'ArrowDown') location.hash = nextHref;
+        if (atBottom() && nextHref && e.key !== 'ArrowDown') location.hash = nextHref;
         else window.scrollBy({ top: e.key === 'ArrowDown' ? 80 : page(), behavior: 'smooth' });
         break;
       case 'PageUp': case 'ArrowUp':
@@ -609,13 +473,13 @@ export default async function reader(root, { id, projectId }) {
         break;
       case 'ArrowRight': if (nextHref) { e.preventDefault(); location.hash = nextHref; } break;
       case 'ArrowLeft': if (prevHref) { e.preventDefault(); location.hash = prevHref; } break;
-      case 'Escape': if (annotating) setAnnotating(false); break;
       case 'Enter': case 'p': case 'P':
         // Muchas pedaleras tienen un botón que manda Enter: arranca/pausa el desplazamiento.
         e.preventDefault();
-        scrollPanel.hidden = false;
-        setScrolling(!scrolling);
+        if (!show) scrollPanel.hidden = false;
+        toggleScroll();
         break;
+      case 'Escape': if (!viewPanel.hidden) toggleViewPanel(false); break;
       default:
     }
   }
@@ -626,7 +490,6 @@ export default async function reader(root, { id, projectId }) {
   applyTheme();
   draw();
   layout();
-  ink.setStrokes(saved.strokes || []);
   resizeObserver.observe(body);
   showToolbar();
 
@@ -637,15 +500,10 @@ export default async function reader(root, { id, projectId }) {
       const fresh = await songs.get(song.id);
       if (!fresh || fresh.deletedAt) { toast(fresh ? 'Mandaron este tema a la papelera.' : 'Este tema se borró en la banda.'); location.replace(project ? `#/proyecto/${project.id}` : '#/'); return null; }
       // Se vuelve a abrir el tema con la letra nueva, salvo que esté marcando o desplazándose.
-      if (!annotating && !scrolling) return 'rerender';
+      if (!scrolling) return 'rerender';
     }
-    if (changed.has(`annotation:${song.id}:${LAYER}`) && !annotating && !inkDirty) {
-      saved = await annotations.get(song.id, LAYER);
-      for (const st of saved.strokes || []) seenStrokes.add(st.id);
-      for (const p of saved.parts || []) seenParts.add(p.id);
-      parts = saved.parts || [];
-      ink.setStrokes(saved.strokes || []);
-      updateHistoryButtons();
+    if (changed.has(`annotation:${song.id}:${LAYER}`)) {
+      parts = (await annotations.get(song.id, LAYER)).parts || [];
       drawParts();
     }
     return null;
@@ -665,7 +523,6 @@ export default async function reader(root, { id, projectId }) {
       wakeLock?.release().catch(() => {});
       document.body.classList.remove('is-reading');
       if (saveTimer) { clearTimeout(saveTimer); saveView(); }
-      if (inkDirty) writeAnnotations().catch(() => {});
     },
   };
 }

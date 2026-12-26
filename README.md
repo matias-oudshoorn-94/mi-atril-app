@@ -1,7 +1,7 @@
 # Mi Atril
 
 Atril digital para músicos: pegás la letra con acordes que encontraste en internet
-y la leés a pantalla completa mientras tocás. Pensada para iPad (con Apple Pencil),
+y la leés a pantalla completa mientras tocás. Pensada para iPad,
 funciona también en iPhone y en la compu.
 
 ## Cómo está hecha
@@ -33,7 +33,6 @@ css/app.css            estilos (paleta y tipografías del logo)
 js/app.js              arranque y rutas (#/, #/tema/…, #/proyectos, #/proyecto/:id[/tema/:id])
 js/chords.js           detección de acordes, secciones y transposición
 js/sheet.js            dibuja la hoja (letra + acordes) y ajusta el tamaño
-js/ink.js              anotaciones con Apple Pencil (lapicera, resaltador, borrador)
 js/parts.js            partes asignadas (coro, solo…) dibujadas al margen
 js/audio.js            grabar y reproducir audios por parte
 js/follow.js           "seguir mi voz": reconocimiento de voz → línea de la letra
@@ -44,6 +43,9 @@ js/sync.js             sincronización con las bandas (sube la cola, baja lo nue
 js/artwork.js          tapas de los temas (las busca el servidor en iTunes y quedan guardadas)
 js/bandlogo.js         logo de la banda (recorte cuadrado 256×256, subida y caché en el dispositivo)
 js/bold.js             negritas de la letra (guardadas aparte del texto para no correr los acordes)
+js/show.js             modo show de un proyecto (lo que sigue, cuánto falta)
+js/seen.js             avisos "Nuevo" / "Cambió" de los temas de la banda
+js/example.js          tema de ejemplo de la primera vez (letra original)
 js/space.js            espacio de trabajo actual: Personal o una banda
 js/ui.js               helpers de interfaz
 js/views/              pantallas: temas, papelera, proyectos, proyecto, editor, lectura, cuenta y banda
@@ -124,11 +126,12 @@ El número de build sale de la fecha y hora (ej. `261222.1547`), así nunca se r
 
 - [x] **Etapa 1**: biblioteca de temas, editor con vista previa, lectura a pantalla completa
       (tamaño automático, 2 columnas, transposición, tema claro/oscuro, pantalla siempre encendida).
-- [x] **Etapa 2**: anotaciones con Apple Pencil: lapicera sensible a la presión, resaltador,
-      borrador, deshacer/rehacer. Las marcas quedan ancladas a la línea de la letra, así que
-      acompañan al texto al cambiar tamaño, columnas, orientación o tono.
+- [x] **Etapa 2**: partes (quién canta, coros por palabras), etiquetas y negritas, que se cargan
+      en el editor y quedan ancladas a la letra (acompañan al texto al cambiar tamaño, columnas,
+      orientación o tono). Las anotaciones a mano con el Pencil se sacaron: el modo vista queda
+      limpio y todo se edita desde "Editar".
 - [x] **Etapa 3**: proyectos con músicos (cada uno con su color) y lista de temas ordenable.
-      En el atril: anterior/siguiente, marcar como un músico, filtro "Ver: todos / solo X",
+      En el atril: anterior/siguiente, filtro "Ver: todos / solo X",
       pedaleras Bluetooth (flechas y Av/Re Pág). Para compartir, una banda.
 - [x] **Etapa 4**: partes asignadas en el proyecto: tocar una estrofa o arrastrar sobre
       líneas y asignar "Coro", "Solo", "Voz"… a uno o más músicos. Barra de color al margen

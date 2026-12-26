@@ -3,6 +3,7 @@ import { projects, songs, moveProjectToBand, MUSICIAN_COLORS } from '../db.js';
 import { bandName, pickBand } from '../space.js';
 import { cachedBands } from '../api.js';
 import { byTitle } from './library.js';
+import { startShow, endShow } from '../show.js';
 import { musicianDialog } from '../musicians.js';
 
 
@@ -56,7 +57,9 @@ export default async function projectView(root, { projectId }) {
 
   const musiciansEl = h('div', { class: 'musician-list' });
   const setlistEl = h('ol', { class: 'setlist' });
-  const playBtn = h('a', { class: 'btn btn-red' }, icon('play', 18), 'Tocar');
+  // "Arrancar show": de tema en tema, con lo que sigue, cuánto falta y play/pausa grande.
+  const playBtn = h('a', { class: 'btn btn-red', title: 'Tocar la lista de temas en orden' }, icon('play', 18), 'Arrancar show');
+  endShow(); // volver al proyecto termina el show que estuviera en curso
 
   async function addMusician() {
     const m = await musicianDialog(project.musicians);
@@ -141,7 +144,10 @@ export default async function projectView(root, { projectId }) {
     playBtn.setAttribute('aria-disabled', String(!ids.length));
   }
 
-  playBtn.addEventListener('click', (e) => { if (playBtn.classList.contains('is-disabled')) { e.preventDefault(); toast('Agregá temas para empezar.'); } });
+  playBtn.addEventListener('click', (e) => {
+    if (playBtn.classList.contains('is-disabled')) { e.preventDefault(); toast('Agregá temas para empezar.'); return; }
+    startShow(project.id);
+  });
 
   root.append(
     h('header', { class: 'topbar' },

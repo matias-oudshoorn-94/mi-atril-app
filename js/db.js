@@ -1,6 +1,7 @@
 // Almacenamiento local en IndexedDB. Todo vive en el dispositivo y funciona sin
 // internet. Lo que pertenece a una Banda (bandId) además se anota en una cola
 // ("outbox") para que el sincronizador lo suba cuando haya conexión.
+import { markUnseen } from './seen.js';
 import { mergeAnnotations } from './merge.js';
 
 const DB_NAME = 'mi-atril';
@@ -442,6 +443,9 @@ export async function moveProjectToBand(projectId, bandId) {
  * Aplica un cambio recibido del servidor. Devuelve true si cambió algo local.
  * `fetchClip(clipId)` descarga el audio (puede fallar sin conexión: se reintenta después).
  */
+/** Lo que importa de un tema para avisar que cambió (no la vista ni la fecha). */
+const songSignature = (s) => JSON.stringify([s.title, s.artist, s.key, s.content, s.duration, s.parts, s.marks, s.bold]);
+
 export async function applyRemote(serverBandId, change, { fetchClip, personal = false }) {
   const { kind, id, deleted, data } = change;
   // Lo que baja del espacio Personal de la cuenta queda sin banda (bandId null).
@@ -460,7 +464,13 @@ export async function applyRemote(serverBandId, change, { fetchClip, personal = 
       return true;
     }
     if (dirty && local && local.updatedAt > change.updatedAt) return false; // lo mío es más nuevo y está por subir
-    await rawPut('songs', sanitizeSong({ ...data, id, bandId, view: local?.view }));
+    const fresh = sanitizeSong({ ...data, id, bandId, view: local?.view });
+    // Avisar en el listado: tema nuevo de la banda (no en la primera bajada) o cambiado.
+    if (!personal && !fresh.deletedAt) {
+      if (!local && (await meta.get(`rev:${serverBandId}`, 0)) > 0) markUnseen(id, 'new');
+      else if (local && songSignature(local) !== songSignature(fresh)) markUnseen(id, 'changed');
+    }
+    await rawPut('songs', fresh);
     return true;
   }
   if (kind === 'project') {

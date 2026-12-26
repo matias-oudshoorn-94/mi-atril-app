@@ -8,6 +8,7 @@ import projectList from './views/projects.js';
 import projectView from './views/project.js';
 import { accountView, bandView, joinView } from './views/account.js';
 import trashView from './views/trash.js';
+import { addExampleIfFirstTime } from './example.js';
 import { startSync } from './sync.js';
 
 const UUID = '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})';
@@ -93,6 +94,7 @@ document.addEventListener('focusout', () => setTimeout(() => {
 async function boot() {
   // Esperamos la fuente monoespaciada: el ajuste de tamaño la necesita medida.
   try { await document.fonts.load('16px "Courier Prime"'); } catch { /* seguimos igual */ }
+  await addExampleIfFirstTime().catch(() => {}); // la primera vez: un tema armado para ver qué se puede hacer
   render();
   requestPersistence();
   songs.purgeTrash().catch(() => {}); // lo que lleva más de 30 días en la papelera

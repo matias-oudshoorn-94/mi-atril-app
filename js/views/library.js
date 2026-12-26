@@ -6,6 +6,7 @@ import { formatTime } from '../audio.js';
 import { artworkUrl } from '../artwork.js';
 import { homeHeader } from './home.js';
 import { currentSpace, bandName } from '../space.js';
+import { unseenOf } from '../seen.js';
 import { categoriesOf, artistsOf, sameCategory } from '../categories.js';
 
 const DISC_COLORS = ['#0f5c55', '#a8261a', '#b8862a', '#35587f', '#6a4a86', '#3d6b3a'];
@@ -76,7 +77,10 @@ export default async function library(root) {
       song.duration > 0 && h('span', { class: 'song-card-tag', title: 'Duración' }, icon('clock', 13), formatTime(song.duration)),
       ...(song.categories || []).map((c) => h('span', { class: 'song-card-tag is-cat' }, c)),
     ].filter(Boolean);
+    // Aviso de la banda: tema nuevo o que cambió desde la última vez que lo abriste.
+    const unseen = unseenOf(song.id);
     return h('a', { class: 'song-card', href: `#/tema/${song.id}` },
+      unseen && h('span', { class: `song-card-badge is-${unseen}`, title: unseen === 'new' ? 'Lo agregó la banda' : 'Lo cambiaron desde la última vez que lo abriste' }, unseen === 'new' ? 'Nuevo' : 'Cambió'),
       disc,
       h('div', { class: 'song-card-body' },
         h('h3', { class: 'song-card-title' }, song.title),
